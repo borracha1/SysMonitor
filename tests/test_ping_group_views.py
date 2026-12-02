@@ -76,7 +76,7 @@ class GroupViewTests(unittest.TestCase):
         expected = font.measure('v6·A ') + max(
             font.measure(f'{ip} 100% 1000ms') for ip in window.ping_monitor.groups['ipv4'])
         self.assertEqual(window._cols['ping'][1], expected)
-        self.assertEqual(window._cols['hw'][0], window._cols['ping'][0] + expected + 10)
+        self.assertEqual(window._cols['hw'][0], window._cols['ping'][0] + expected + 5)
 
     def test_embedded_switch_resizes_without_rebuild_and_aligns_lines(self):
         ns = self.namespace()
@@ -103,7 +103,7 @@ class GroupViewTests(unittest.TestCase):
             cols = window._cols
             self.assertEqual(cols['ping'][1], pm.ping_column_width(
                 font.measure, window.ping_groups[family], 1000))
-            self.assertEqual(cols['hw'][0], cols['ping'][0] + cols['ping'][1] + 10)
+            self.assertEqual(cols['hw'][0], cols['ping'][0] + cols['ping'][1] + 5)
             self.assertEqual(window.embedder.width, window.embed_width)
             window._layout_embedded.assert_called_with(40)
             x = window.ping_labels[0].place.call_args.kwargs['x']

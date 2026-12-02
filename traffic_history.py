@@ -1,4 +1,4 @@
-"""Last 4 h of estimated per-family traffic: buckets, CSV storage and chart data.
+"""Last 24 h of estimated per-family traffic: buckets, CSV storage and chart data.
 
 No Tk here. All file I/O runs on the TrafficRecorder thread, so a slow disk
 never delays the widget's collection or its interface.
@@ -12,7 +12,7 @@ import threading
 import time
 
 BUCKET_S = 5
-KEEP_S = 4 * 3600
+KEEP_S = 24 * 3600
 MAX_POINTS = KEEP_S // BUCKET_S
 FUTURE_TOLERANCE_S = 60
 
@@ -267,7 +267,7 @@ GAP_S = 15
 # Top: the legend row of the panel; bottom: the time labels (and, in latency, the loss legend).
 MARGIN_LEFT, MARGIN_TOP, MARGIN_RIGHT = 76, 30, 16
 MARGIN_BOTTOM = {'traffic': 30, 'latency': 52}
-TICK_STEPS = (15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200)
+TICK_STEPS = (15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600)
 # 'ping' is the IP 1 line, 'ping2' the IP 2 line, 'pingw' the old worst-of-both line.
 ALL_SERIES = frozenset({'down', 'up', 'ping', 'ping2', 'pingw', 'loss'})
 KIND_SERIES = {'traffic': frozenset({'down', 'up'}),

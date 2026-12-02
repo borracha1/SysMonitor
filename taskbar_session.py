@@ -103,6 +103,8 @@ class TaskbarSession:
                         if variable is not None:
                             variable.set(getattr(self.ping_monitor, 'notify_' + family))
                 window._update_labels()
+                if hasattr(window, '_refresh_taskbar_layout'):
+                    window._refresh_taskbar_layout()
                 window._maintain_position()
             except Exception as exc:
                 if window is self.primary:

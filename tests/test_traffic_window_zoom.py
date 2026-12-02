@@ -45,12 +45,12 @@ class WindowCase(unittest.TestCase):
 
 
 class PeriodTests(WindowCase):
-    def test_four_period_buttons(self):
+    def test_six_period_buttons(self):
         self.assertEqual([key for key in self.window._buttons if key not in ('ipv4', 'ipv6')],
-                         [300, 900, 3600, 14400])
+                         [300, 900, 3600, 14400, 43200, 86400])
 
     def test_each_period_is_live_and_highlighted(self):
-        for period in (300, 900, 3600, 14400):
+        for period in (300, 900, 3600, 14400, 43200, 86400):
             with self.subTest(period=period):
                 self.window._select_period(period)
                 self.assertEqual(self.range_shown(), (NOW - period, NOW))
@@ -130,8 +130,8 @@ class ZoomTests(WindowCase):
         self.assertEqual(self.range_shown(), (NOW - 900, NOW))
         self.assertTrue(self.selected(900))
 
-    def test_zoom_on_a_range_older_than_four_hours_comes_back(self):
-        self.window.view = (NOW - 20000, NOW - 19000)
+    def test_zoom_on_a_range_older_than_retention_comes_back(self):
+        self.window.view = (NOW - th.KEEP_S - 5600, NOW - th.KEEP_S - 4600)
         self.window._zoom(th.ZOOM_STEP)
         self.assertEqual(self.range_shown()[0], NOW - th.KEEP_S)
 

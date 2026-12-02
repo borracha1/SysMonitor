@@ -154,6 +154,8 @@ class TimeAxisTests(unittest.TestCase):
         self.assertEqual(self.ticks(900), [str(35100 + i * 300) for i in range(4)])
         self.assertEqual(self.ticks(3600), [str(32400 + i * 900) for i in range(5)])
         self.assertEqual(self.ticks(14400), [str(21600 + i * 3600) for i in range(5)])
+        self.assertEqual(self.ticks(43200, now=86400), [str(43200 + i * 10800) for i in range(5)])
+        self.assertEqual(self.ticks(86400, now=86400), [str(i * 21600) for i in range(5)])
         self.assertEqual(self.ticks(60), [str(35940 + i * 15) for i in range(5)])
 
     def test_labels_include_seconds_only_with_steps_under_one_minute(self):
@@ -172,20 +174,23 @@ class ZoomTests(unittest.TestCase):
         start, end = zoom_view(NOW - 70, NOW - 10, 0.75, NOW - 40, NOW)
         self.assertEqual(end - start, 60)
 
-    def test_never_longer_than_four_hours(self):
-        self.assertEqual(zoom_view(NOW - FOUR, NOW, 1 / 0.75, NOW - 1000, NOW), (NOW - FOUR, NOW))
+    def test_never_longer_than_retention(self):
+        day = 24 * 3600
+        self.assertEqual(zoom_view(NOW - day, NOW, 1 / 0.75, NOW - 1000, NOW), (NOW - day, NOW))
 
     def test_slides_back_when_passing_the_present(self):
         self.assertEqual(zoom_view(NOW - 3600, NOW, 1 / 0.75, NOW - 1800, NOW), (NOW - 4800, NOW))
 
     def test_slides_forward_when_passing_what_is_stored(self):
-        start, end = zoom_view(NOW - FOUR, NOW - 12000, 1 / 0.75, NOW - 12000, NOW)
-        self.assertEqual(start, NOW - FOUR)
+        day = 24 * 3600
+        start, end = zoom_view(NOW - day, NOW - (day - 2400), 1 / 0.75, NOW - (day - 2400), NOW)
+        self.assertEqual(start, NOW - day)
         self.assertAlmostEqual(end - start, 3200)
 
-    def test_view_that_aged_beyond_four_hours_comes_back(self):
-        start, end = zoom_view(NOW - 20000, NOW - 19000, 0.75, NOW - 19500, NOW)
-        self.assertEqual(start, NOW - FOUR)
+    def test_view_that_aged_beyond_retention_comes_back(self):
+        day = 24 * 3600
+        start, end = zoom_view(NOW - day - 5600, NOW - day - 4600, 0.75, NOW - day - 5100, NOW)
+        self.assertEqual(start, NOW - day)
         self.assertEqual(end - start, 750)
 
 

@@ -95,10 +95,10 @@ class WindowClickTests(unittest.TestCase):
         _, window, _ = self.window((510, 10))
         window.mode, window.click_catcher = 'taskbar', Mock()
         window._bind_traffic_click()
-        window.root.bind.assert_called_once()
-        self.assertEqual(window.root.bind.call_args.args[0], '<Button-1>')
-        window.click_catcher.bind.assert_called_once()
-        self.assertEqual(window.click_catcher.bind.call_args.args[0], '<Button-1>')
+        self.assertEqual([c.args[0] for c in window.root.bind.call_args_list],
+                         ['<ButtonPress-1>', '<ButtonRelease-1>'])
+        self.assertEqual([c.args[0] for c in window.click_catcher.bind.call_args_list],
+                         ['<ButtonPress-1>', '<ButtonRelease-1>'])
 
     def test_rebuilt_widget_binds_the_click_again_after_explorer_restart(self):
         source = Path('sys_monitor.py').read_text(encoding='utf-8')

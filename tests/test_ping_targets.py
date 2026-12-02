@@ -232,7 +232,7 @@ class LifecycleTests(unittest.TestCase):
         window._build_embedded_ui()
         x, width = window._cols['ping']
         self.assertEqual(width, font.measure('v6·A ') + font.measure('2001:4860:4860::8888 100% 1000ms'))
-        self.assertEqual(x + width + 10, window._cols['hw'][0])
+        self.assertEqual(x + width + 5, window._cols['hw'][0])
 
     def test_editor_uses_hidden_root_and_is_singleton(self):
         from test_ping_views import PingViewTests

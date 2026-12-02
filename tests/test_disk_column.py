@@ -110,9 +110,9 @@ class WithoutDiskTests(DiskColumnBase):
 
 
 class DiskColumnTests(DiskColumnBase):
-    def test_disk_column_follows_mem_with_a_10px_gap(self):
+    def test_disk_column_follows_mem_with_a_5px_gap(self):
         cols = self.window._cols
-        self.assertEqual(cols['disk'][0], cols['mem'][0] + cols['mem'][1] + 10)
+        self.assertEqual(cols['disk'][0], cols['mem'][0] + cols['mem'][1] + 5)
         self.assertEqual(cols['st'][0], cols['disk'][0] + cols['disk'][1] + 2)
 
     def test_width_is_the_same_at_rest_and_in_alert(self):

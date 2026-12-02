@@ -100,8 +100,8 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(view, [{
             'key': (1, ('D',)),
             'title': 'Disco 1 · ST2000DM008',
-            'activity': 'atividade 87%', 'activity_color': '#warn',
-            'rates': 'leitura 120 MB/s   escrita 0 B/s',
+            'activity': '87%', 'activity_fraction': 0.87, 'activity_color': '#warn',
+            'read_rate': '120 MB/s', 'write_rate': '0 B/s',
             'volumes': [{'letter': 'D', 'name': 'D:  Dados', 'fraction': 0.9, 'bar_color': '#high',
                          'space': '900,0 GB / 1,0 TB', 'free': '100,0 GB livre'}]}])
 
@@ -109,9 +109,11 @@ class ViewTests(unittest.TestCase):
         snap = (dm.Disk(0, None, None, None, None, (dm.Volume('C', '', None, None, None),)),)
         view = dm.disk_view(snap, PREFS, '#fff')[0]
         self.assertEqual(view['title'], 'Disco 0')
-        self.assertEqual(view['activity'], 'atividade --')
+        self.assertEqual(view['activity'], '--')
+        self.assertIsNone(view['activity_fraction'])
         self.assertEqual(view['activity_color'], '#fff')
-        self.assertEqual(view['rates'], 'leitura --   escrita --')
+        self.assertEqual(view['read_rate'], '--')
+        self.assertEqual(view['write_rate'], '--')
         self.assertEqual(view['volumes'][0], {'letter': 'C', 'name': 'C:', 'fraction': None, 'bar_color': '#fff',
                                               'space': '-- / --', 'free': '-- livre'})
 

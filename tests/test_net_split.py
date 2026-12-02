@@ -158,7 +158,7 @@ class SplitTests(unittest.TestCase):
                             self.assertTrue(window._net_active)
                     if mode == 'taskbar':
                         self.assertGreater(window.embed_width, initial_width)
-                        self.assertEqual(window._cols['ping'][0] - sum(window._cols['net']), 10)
+                        self.assertEqual(window._cols['ping'][0] - sum(window._cols['net']), 5)
                         emb = window.embedder
                         for width in (window.embed_width + 20, window.embed_width):
                             emb.width = width

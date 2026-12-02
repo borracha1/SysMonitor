@@ -200,7 +200,7 @@ class SummaryTests(LatencyCase):
 class WindowTests(LatencyCase):
     def test_title_and_shared_controls(self):
         self.top.title.assert_called_once_with('SysMonitor · Latência e perda')
-        self.assertEqual(list(self.window._buttons), ['ipv4', 'ipv6', 300, 900, 3600, 14400])
+        self.assertEqual(list(self.window._buttons), ['ipv4', 'ipv6', 300, 900, 3600, 14400, 43200, 86400])
         self.assertEqual(self.window.period_s, 3600)
 
     def test_zoom_and_selection_use_the_single_panel(self):

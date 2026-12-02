@@ -108,12 +108,15 @@ def disk_view(snapshot, prefs, normal):
                                          prefs['disk_space'], normal, colors),
                 'space': f'{fmt_size(volume.used)} / {fmt_size(volume.total)}',
                 'free': f'{fmt_size(volume.free)} livre'})
+        activity_fraction = None if disk.active is None else max(0.0, min(1.0, disk.active / 100.0))
         view.append({
             'key': (disk.index, tuple(volume.letter for volume in disk.volumes)),
             'title': f'Disco {disk.index}' + (f' · {disk.model}' if disk.model else ''),
-            'activity': 'atividade ' + ('--' if disk.active is None else f'{disk.active:.0f}%'),
+            'activity': '--' if disk.active is None else f'{disk.active:.0f}%',
+            'activity_fraction': activity_fraction,
             'activity_color': usage_color(disk.active, prefs['disk'], normal, colors),
-            'rates': f'leitura {fmt_rate(disk.read)}   escrita {fmt_rate(disk.write)}',
+            'read_rate': fmt_rate(disk.read),
+            'write_rate': fmt_rate(disk.write),
             'volumes': volumes})
     return view
 

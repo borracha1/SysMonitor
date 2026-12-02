@@ -30,7 +30,7 @@ MIN_WIDTH, MIN_HEIGHT = 640, 340
 CASCADE_PX = 36  # The latency window opens a little off the traffic one, not exactly over it.
 REFRESH_MS = 5000
 DRAG_MIN_PX = 4
-PERIODS = ((300, '5 min'), (900, '15 min'), (3600, '1 h'), (14400, '4 h'))
+PERIODS = ((300, '5 min'), (900, '15 min'), (3600, '1 h'), (14400, '4 h'), (43200, '12 h'), (86400, '24 h'))
 
 
 class _MONITORINFO(ctypes.Structure):
@@ -65,6 +65,46 @@ def centered_geometry(work, width, height):
     return f'{width}x{height}+{x}+{y}'
 
 
+def bring_window_to_front(window):
+    """Restore if minimized and lift a Toplevel in front of other normal windows without
+    leaving it stuck always-on-top (overcomes Windows foreground lock from taskbar clicks)."""
+    try:
+        state = window.state()
+    except tk.TclError:
+        return
+    if state != 'zoomed':
+        window.deiconify()
+    window.update_idletasks()
+    try:
+        window.attributes('-topmost', True)
+        window.lift()
+        window.attributes('-topmost', False)
+    except tk.TclError:
+        window.lift()
+    try:
+        hwnd = window.winfo_id()
+        if isinstance(hwnd, int) and hwnd > 0:
+            user32 = ctypes.WinDLL('user32')
+            user32.GetParent.argtypes = [wintypes.HWND]
+            user32.GetParent.restype = wintypes.HWND
+            user32.IsIconic.argtypes = [wintypes.HWND]
+            user32.IsIconic.restype = wintypes.BOOL
+            user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.ShowWindow.restype = wintypes.BOOL
+            user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            user32.SetForegroundWindow.restype = wintypes.BOOL
+            top = user32.GetParent(hwnd) or hwnd
+            if user32.IsIconic(top):
+                user32.ShowWindow(top, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(top)
+    except (OSError, AttributeError, tk.TclError):
+        pass
+    try:
+        window.focus_force()
+    except tk.TclError:
+        pass
+
+
 class HistoryWindow:
     """Base of the two history windows: buttons, periods, zoom, selection and refresh. A subclass
     sets `kind` ('traffic' or 'latency'), the title and what its legend and panel draw."""
@@ -95,14 +135,29 @@ class HistoryWindow:
         self._chart = None
         self._drag = None
         self._after_id = None
+        self._raise_id = None
+
+    def _schedule_raise(self):
+        if self.window is None:
+            return
+        if self._raise_id is not None:
+            try:
+                self.window.after_cancel(self._raise_id)
+            except tk.TclError:
+                pass
+        self._raise_id = self.window.after_idle(self._ensure_front)
+
+    def _ensure_front(self):
+        self._raise_id = None
+        if self.window is not None and self.window.winfo_exists():
+            bring_window_to_front(self.window)
 
     def show(self, family=None):
         if family is not None:
             self.family = family
         if self.window is not None and self.window.winfo_exists():
-            self.window.deiconify()
-            self.window.lift()
-            self.window.focus_force()
+            bring_window_to_front(self.window)
+            self._schedule_raise()
         else:
             self._build()
         self._update_buttons()
@@ -120,9 +175,12 @@ class HistoryWindow:
         self._drag = None
         self.view = None
         after_id, self._after_id = self._after_id, None
+        raise_id, self._raise_id = self._raise_id, None
         if window is None:
             return
         try:
+            if raise_id is not None:
+                window.after_cancel(raise_id)
             if after_id is not None:
                 window.after_cancel(after_id)
             window.destroy()
@@ -131,6 +189,7 @@ class HistoryWindow:
 
     def _build(self):
         window = self.window = tk.Toplevel(self.master)
+        window.withdraw()
         window.title(self.title)
         window.configure(bg=BG)
         work = self.work_area()
@@ -156,7 +215,8 @@ class HistoryWindow:
         self.canvas.bind('<B1-Motion>', self._drag_move)
         self.canvas.bind('<ButtonRelease-1>', self._drag_end)
         self.canvas.bind('<MouseWheel>', self._on_wheel)
-        window.focus_force()
+        bring_window_to_front(window)
+        self._schedule_raise()
         self._after_id = window.after(REFRESH_MS, self._refresh)
 
     def _build_buttons(self, window):
@@ -168,12 +228,12 @@ class HistoryWindow:
             button.pack(side='left', padx=2)
             self._buttons[family] = button
         for index, (period, text) in enumerate(PERIODS):
-            button = tk.Button(row, text=text, width=6, command=lambda value=period: self._select_period(value))
-            button.pack(side='left', padx=(14 if index == 0 else 2, 2))
+            button = tk.Button(row, text=text, width=5, command=lambda value=period: self._select_period(value))
+            button.pack(side='left', padx=(12 if index == 0 else 2, 2))
             self._buttons[period] = button
         for index, (text, factor) in enumerate((('+', ZOOM_STEP), ('−', 1 / ZOOM_STEP))):
             button = tk.Button(row, text=text, width=3, command=lambda value=factor: self._zoom(value))
-            button.pack(side='left', padx=(14 if index == 0 else 2, 2))
+            button.pack(side='left', padx=(12 if index == 0 else 2, 2))
 
     def _legend_groups(self):
         """[(frame key, title, [(series, sample text, sample colour, name text)])] of this kind."""

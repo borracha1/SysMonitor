@@ -892,8 +892,28 @@ class MonitorWindow:
         self.lbl_disk.pack(side="left")
         return self.disk_row
 
+    def _compact_visibility(self, level=None):
+        from compact_mode import load_compact_mode, visible_for_level
+        if level is None:
+            level = getattr(self, '_space_level', 0)
+        cfg = self.full_cfg if hasattr(self, 'full_cfg') else configparser.ConfigParser()
+        compact = load_compact_mode(cfg)
+        net_available = getattr(self, '_net_available', getattr(self, '_net_active', False))
+        return visible_for_level(
+            level, compact,
+            net_available=net_available,
+            ping_enabled=getattr(self, 'ping_enabled', False),
+            disk_enabled=getattr(self, 'disk_enabled', False),
+        )
+
     def _position_hardware_parts(self):
         if self.mode != 'taskbar' or not hasattr(self, 'lbl_cpu_temp'):
+            return
+        if not self._compact_visibility()['hw']:
+            self.lbl_cpu.place_forget()
+            self.lbl_gpu.place_forget()
+            self.lbl_cpu_temp.place_forget()
+            self.lbl_gpu_temp.place_forget()
             return
         x, width = self._cols['hw']
         for metric in ('cpu', 'gpu'):
@@ -953,9 +973,9 @@ class MonitorWindow:
     def _embedded_columns(self, level, measure=None, icon_measure=None):
         if measure is None:
             measure = self.font.measure
-        pad, gap = 4, 10
-        split = getattr(self, '_net_available', getattr(self, '_net_active', False)) and level == 0
-        w_net = net_column_width(measure, split)
+        pad, gap = 4, 5
+        vis = self._compact_visibility(level)
+        w_net = net_column_width(measure, vis['net_split'])
         w_ping = ping_column_width(
             measure, self.ping_groups[self._ping_layout_family], self.ping_timeout_ms
         ) if self.ping_enabled else 0
@@ -966,18 +986,25 @@ class MonitorWindow:
             icon_measure = icon_measure or self._disk_icon_font.measure
             w_disk = icon_measure(self._disk_glyph) + measure(" Z: 100%")
         w_st = measure("⚠") + 2
-        x_hw = pad + w_net + gap + w_ping + (gap if self.ping_enabled else 0)
-        cols = {
-            "net": (pad, w_net),
-            "ping": (pad + w_net + gap, w_ping),
-            "hw": (x_hw, w_hw),
-            "mem": (x_hw + w_hw + gap, w_mem),
-        }
-        x_after_mem = cols["mem"][0] + w_mem
+        widths = {"net": w_net, "ping": w_ping, "hw": w_hw, "mem": w_mem}
         if w_disk:
-            cols["disk"] = (x_after_mem + gap, w_disk)
-            x_after_mem = cols["disk"][0] + w_disk
-        x_st = x_after_mem + 2 if level < 2 else x_hw + w_hw + 2
+            widths["disk"] = w_disk
+        cols = {}
+        x = pad
+        placed_any = False
+        for name in ("net", "ping", "hw", "mem", "disk"):
+            if name not in widths:
+                continue
+            w = widths[name]
+            if vis[name]:
+                if placed_any:
+                    x += gap
+                cols[name] = (x, w)
+                x += w
+                placed_any = True
+            else:
+                cols[name] = (x + gap if placed_any else x, w)
+        x_st = (x + 2) if placed_any else pad
         cols["st"] = (x_st, w_st)
         return cols, x_st + w_st + pad
 
@@ -1071,6 +1098,7 @@ class MonitorWindow:
         y0 = max(0, (height - 2 * ls) // 2)
         y1 = y0 + ls
         ym = max(0, (height - ls) // 2)
+        vis = self._compact_visibility()
         placements = (
             (self.lbl_up, "net", y0), (self.lbl_down, "net", y1),
             *((label, "ping", y0 + i * ls) for i, label in enumerate(self.ping_labels)),
@@ -1078,7 +1106,7 @@ class MonitorWindow:
             (self.lbl_mem, "mem", ym), (self.lbl_status, "st", ym),
         )
         for lbl, col, y in placements:
-            if col == 'mem' and getattr(self, '_space_level', 0) == 2:
+            if col != "st" and not vis[col]:
                 lbl.place_forget()
                 continue
             x, w = self._cols[col]
@@ -1088,7 +1116,7 @@ class MonitorWindow:
             lbl.place(x=x, y=y, width=w, height=ls)
         self._position_hardware_parts()
         if getattr(self, 'disk_enabled', False):
-            if getattr(self, '_space_level', 0) == 2:
+            if not vis['disk']:
                 self.lbl_disk_icon.place_forget()
                 self.lbl_disk.place_forget()
             else:
@@ -1097,8 +1125,11 @@ class MonitorWindow:
                 self.lbl_disk_icon.place(x=x, y=ym, width=w_icon, height=ls)
                 self.lbl_disk.place(x=x + w_icon, y=ym, width=w - w_icon, height=ls)
         if self.ping_enabled:
-            self.ping_marker_label.place(x=self._cols["ping"][0], y=y0,
-                                         width=self._ping_marker_width, height=ls)
+            if not vis['ping']:
+                self.ping_marker_label.place_forget()
+            else:
+                self.ping_marker_label.place(x=self._cols["ping"][0], y=y0,
+                                             width=self._ping_marker_width, height=ls)
 
     def _place_window(self):
         self.root.update_idletasks()
@@ -1287,6 +1318,8 @@ class MonitorWindow:
                                 ('Lado: Direita', 'right')):
                 menu.add_radiobutton(label=title, value=side, variable=self._taskbar_side_var,
                                      command=lambda value=side: self._select_taskbar_side(value))
+            menu.add_command(label="Modo compacto…", command=self._edit_compact_mode)
+            menu.add_separator()
         menu.add_command(label="Histórico de tráfego…", command=self._open_traffic_history)
         if self.ping_enabled and self.ping_monitor is not None:
             menu.add_command(label="Latência e perda…", command=self._open_latency_history)
@@ -1335,6 +1368,28 @@ class MonitorWindow:
         from usage_limits_ui import open_limits_editor
         return open_limits_editor(self.master, self.full_cfg, CONFIG_PATH)
 
+    def _edit_compact_mode(self):
+        from compact_mode_ui import open_compact_editor
+        return open_compact_editor(self.master, self.full_cfg, CONFIG_PATH,
+                                   on_saved=lambda _: self._on_compact_mode_saved())
+
+    def _on_compact_mode_saved(self):
+        if getattr(self, 'session', None) is not None:
+            self.session.sync_settings()
+        else:
+            self._refresh_taskbar_layout()
+
+    def _refresh_taskbar_layout(self):
+        if self.mode != 'taskbar':
+            return
+        if hasattr(self, '_last_metrics'):
+            self._update_labels(self._last_metrics)
+        self._calculate_embedded_columns()
+        self._layout_embedded(self.root.winfo_height())
+        if self.embedder is not None:
+            self.embedder.width = self.embed_width
+            self.embedder.reposition()
+
     def _select_net_split(self):
         selected = bool(self._net_mode_var.get())
         try:
@@ -1372,7 +1427,7 @@ class MonitorWindow:
 
     def _update_net_split(self, metrics):
         self._net_available = bool(getattr(self, "net_split", False) and metrics.get("net_rates") is not None)
-        active = self._net_available and (self.mode != 'taskbar' or getattr(self, '_space_level', 0) == 0)
+        active = self._net_available and (self.mode != 'taskbar' or self._compact_visibility()['net_split'])
         if not active and not getattr(self, '_net_active', False):
             return
         bg = EMBED_KEY_COLOR if self.mode == "taskbar" else self.cfg["bg_color"]
@@ -1428,10 +1483,23 @@ class MonitorWindow:
     def _bind_traffic_click(self):
         if self.mode == "floating":
             return  # The left button drags here; _bind_drag detects a plain click.
+        self._click_armed = False
+
+        def press(event):
+            self._click_armed = True
+
+        def release(event):
+            if not self._click_armed:
+                return
+            self._click_armed = False
+            self._on_net_click()
+
         # Bound on the Toplevel for the same reason as the right-click menu.
-        self.root.bind("<Button-1>", lambda event: self._on_net_click())
-        if getattr(self, "click_catcher", None) is not None:
-            self.click_catcher.bind("<Button-1>", lambda event: self._on_net_click())
+        # Opening on release avoids Shell_TrayWnd stealing focus on WM_LBUTTONUP.
+        for target in (self.root, getattr(self, "click_catcher", None)):
+            if target is not None:
+                target.bind("<ButtonPress-1>", press)
+                target.bind("<ButtonRelease-1>", release)
 
     def _bind_hover(self):
         """Tooltip with the top 3 programs over the CPU and MEM labels. Like the menu and the
@@ -1498,16 +1566,24 @@ class MonitorWindow:
         # Windows coordinates in every mode: Tk's are unreliable for a child
         # of another process's window (same reason as show_menu).
         x, y = _cursor_pos()
-        traffic = self._union_rect((self.lbl_up, self.lbl_down))
+        traffic = self._union_rect((self.lbl_up, self.lbl_down)) if self.lbl_up.winfo_ismapped() else None
         if self._inside(traffic, x, y):
+            self._hide_hover()
             family = net_family_at(x, traffic[0], self._net_cell_widths()) if self._net_active else None
             self._open_traffic_history(family)
-        elif self.ping_enabled and self._inside(
+        elif self.ping_enabled and self.ping_marker_label.winfo_ismapped() and self._inside(
                 self._union_rect((self.ping_marker_label, *self.ping_labels)), x, y):
+            self._hide_hover()
             self._open_latency_history(self._ping_layout_family)
         elif getattr(self, 'disk_enabled', False) and self.lbl_disk_icon.winfo_ismapped() and self._inside(
                 self._union_rect((self.lbl_disk_icon, self.lbl_disk)), x, y):
+            self._hide_hover()
             self._open_disks()
+
+    def _hide_hover(self):
+        hover = getattr(self, "_hover", None)
+        if hover is not None:
+            hover.hide()
 
     def _open_disks(self):
         ui = globals().get("DISK_UI")
@@ -1982,6 +2058,6 @@ def main():
 
 if __name__ == "__main__":
     if is_self_check(sys.argv[1:]):
-        sys.exit(run_self_check("widget", ("usage_limits_ui", "lhm_launcher", "tkinter.messagebox", "disk_ui"),
-                                uia=True))
+        sys.exit(run_self_check("widget", ("usage_limits_ui", "lhm_launcher", "tkinter.messagebox", "disk_ui",
+                                           "compact_mode", "compact_mode_ui"), uia=True))
     main()

@@ -37,17 +37,19 @@ class DiskWindowTests(unittest.TestCase):
         self.root.destroy()
 
     def texts(self):
-        return [[block['title'].cget('text'), block['activity'].cget('text'), block['rates'].cget('text'),
+        return [[block['title'].cget('text'), block['activity'].cget('text'),
+                 block['read_rate'].cget('text'), block['write_rate'].cget('text'),
                  [row['name'].cget('text') for row in block['volumes']]] for block in self.ui.blocks]
 
     def test_show_builds_one_block_per_disk(self):
         self.ui.show()
         self.assertEqual(self.ui.window.title(), 'SysMonitor · Discos')
-        self.assertEqual(self.texts(), [['Disco 0 · Model 0', 'atividade 87%', 'leitura 1,0 KB/s   escrita 0 B/s',
+        self.assertEqual(self.texts(), [['Disco 0 · Model 0', '87%', '1,0 KB/s', '0 B/s',
                                          ['C:  Dados']],
-                                        ['Disco 1 · Model 1', 'atividade 87%', 'leitura 1,0 KB/s   escrita 0 B/s',
+                                        ['Disco 1 · Model 1', '87%', '1,0 KB/s', '0 B/s',
                                          ['D:  Dados', 'F:  Dados']]])
         self.assertEqual(self.ui.blocks[0]['activity'].cget('fg'), '#ff9d5f')
+        self.assertTrue(self.ui.blocks[0]['activity_bar'].find_all())
 
     def test_show_twice_reuses_the_window(self):
         self.ui.show()
@@ -61,13 +63,15 @@ class DiskWindowTests(unittest.TestCase):
         self.monitor.value = snap(('C',), ('D', 'F'), active=10.0)
         self.ui.refresh()
         self.assertIs(self.ui.blocks[0]['activity'], label)
-        self.assertEqual(label.cget('text'), 'atividade 10%')
+        self.assertEqual(label.cget('text'), '10%')
+        bar = self.ui.blocks[0]['activity_bar']
+        self.assertEqual(bar.itemcget(bar.find_all()[0], 'fill'), '#5a6573')
 
     def test_volume_disappearing_rebuilds_and_does_not_break(self):
         self.ui.show()
         self.monitor.value = snap(('C',), ('D',))
         self.ui.refresh()
-        self.assertEqual(self.texts()[1][3], ['D:  Dados'])
+        self.assertEqual(self.texts()[1][4], ['D:  Dados'])
         self.monitor.value = ()
         self.ui.refresh()
         self.assertEqual(self.ui.blocks, [])

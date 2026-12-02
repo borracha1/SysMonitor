@@ -7,7 +7,8 @@ from PyInstaller.utils.hooks import collect_submodules
 
 hidden = collect_submodules('comtypes.gen') + ['comtypes.client', 'usage_limits_ui',
                                                 'lhm_launcher', 'screen_side', 'tkinter.messagebox',
-                                                'tkinter.colorchooser', 'disk_monitor', 'disk_ui']
+                                                'tkinter.colorchooser', 'disk_monitor', 'disk_ui',
+                                                'compact_mode', 'compact_mode_ui']
 common = dict(pathex=[SPECPATH], hiddenimports=hidden, excludes=['tests', 'backup'])
 
 a_widget = Analysis(['sys_monitor.py'], **common)

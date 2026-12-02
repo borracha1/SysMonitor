@@ -131,15 +131,20 @@ class StorageTests(unittest.TestCase):
         second.load()
         self.assertEqual(len(second.points('ipv4', 3600)), 2)
 
-    def test_rewrite_drops_points_older_than_four_hours(self):
+    def test_rewrite_drops_points_older_than_twenty_four_hours(self):
+        self.assertEqual(th.KEEP_S, 24 * 3600)
         history = self.history()
         history.load()
         self.add_point(history)
         history.flush()
-        self.clock.now += th.KEEP_S + 1
+        self.clock.now += 23 * 3600
         self.add_point(history)
         self.assertTrue(history.rewrite())
-        self.assertEqual(len(self.path.read_text(encoding='ascii').splitlines()), 1)
+        self.assertEqual(len(self.path.read_text(encoding='ascii').splitlines()), 2)
+        self.clock.now += 2 * 3600
+        self.add_point(history)
+        self.assertTrue(history.rewrite())
+        self.assertEqual(len(self.path.read_text(encoding='ascii').splitlines()), 2)
 
     def test_write_failure_logs_once_keeps_points_and_retries(self):
         history = self.history()
