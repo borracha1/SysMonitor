@@ -1,6 +1,14 @@
-Atualizado em 2026-11-16 (1.2.0 publicada: discos)
+Atualizado em 2026-12-01 (1.3.0 publicada)
 
 # Estado e histórico
+## Versão 1.3.0 publicada (2026-12-01)
+- Janelas de Tráfego, Latência e Discos: clique na barra passa para `<ButtonPress-1>` + `<ButtonRelease-1>` (fechando hover antes) e `bring_window_to_front()` (pulso `-topmost`, `SW_RESTORE` condicional, `SetForegroundWindow`, `focus_force` e `after_idle`) para abrir na frente sem minimizar/sumir atrás de outros apps.
+- Espaçamento entre colunas no modo taskbar reduzido de 10 px para 5 px (`_embedded_columns`).
+- Modo compacto configurável (`compact_mode.py`, `compact_mode_ui.py`, seção `[compact_mode]` e item `Modo compacto…` no menu do taskbar), com sincronização entre barras.
+- Janela Discos redesenhada em cartões com faixa de desempenho (barra de Uso + percentual, `↓ Leitura` e `↑ Escrita` em colunas fixas) separada dos volumes alinhados (`docs/agentes/telas/discos.png`).
+- Períodos de 12 h e 24 h nas janelas de Tráfego e Latência (`KEEP_S = 24 h`, 17.280 buckets de 5 s, ticks de 3 h/4 h/6 h).
+- Release oficial v1.3.0 (2026-12-01, aprovada pelo Mateus após teste real: "otimo, pode commitar e publicar"): seção A reconferida — `gitleaks dir` e `gitleaks git` limpos (0 vazamentos); `requirements-build.txt` inalterado e `pip-audit` sem vulnerabilidades conhecidas; código novo sem rede, sem novas dependências e sem privilégio elevado, com validação estrita e escrita atômica em `[compact_mode]`. 583 testes OK (`py -3.12 -m unittest discover -s tests`), `--verificar` 1.3.0 OK, `py_compile` OK. Pendente igual: assinatura de código. Setup SHA-256 `92f020a2685f566bc70c923d882769ee805cbfcf6e1dc12cb3ef7dc79915e57c`. `versao-1.3` mesclada na `main` (fast-forward), tag `v1.3.0`.
+
 ## Versão 1.2.0 publicada (2026-11-16, discos)
 - Coluna de disco no widget, tooltip com top 3 por E/S, janela `SysMonitor · Discos`, limites `disk` (50/75/90) e `disk_space` (par Warning/High 80/90; abaixo de Warning a barra fica na cor Low, pedido do Mateus após o teste). Spec e plano em `docs/superpowers/`. Ver [interface.md](interface.md). Inclui a 1.1.1.
 - Release oficial v1.2.0 (2026-11-16, aprovada pelo Mateus após teste real: "pode comitar e publicar a release nova"): seção A reconferida — gitleaks sem vazamentos (76 commits); `requirements-build.txt` igual ao da 1.1.0; `pip-audit -r requirements-build.txt` sem vulnerabilidades conhecidas; código novo sem rede, só leitura de contadores PDH, volumes e processos sem privilégio, logs só com mensagem de exceção. 566 testes OK. Pendente igual: assinatura de código. Setup SHA-256 `63d677835e526654d9f1c95dee713add79bb71ba3204b1a849d409625e5b551d`. `versao-1.2` mesclada na `main` (fast-forward), tag `v1.2.0`.
