@@ -84,7 +84,7 @@ class SplitTests(unittest.TestCase):
         def relayout(family):
             if window._space_level == 0:
                 self.assertEqual(len(window._net_cells), 8)
-                window._space_level = 1
+                window._space_level = 2
                 window._update_net_split(metrics)
         window._relayout_ping = Mock(side_effect=relayout)
 

@@ -179,7 +179,7 @@ class TemperatureColorsTests(unittest.TestCase):
                             self.assertEqual(usage.winfo_width() + temp.winfo_width(), width)
                             self.assertEqual(usage.winfo_y(), temp.winfo_y())
                             self.assertEqual(temp.winfo_manager(), 'place')
-                        self.assertEqual(w.lbl_mem.winfo_manager(), '' if level == 2 else 'place')
+                        self.assertEqual(w.lbl_mem.winfo_manager(), '' if level >= 1 else 'place')
                     self.assertEqual(w.embed_width, original_width)
                     self.assertEqual(w._cols['mem'], original_cols['mem'])
                 else:

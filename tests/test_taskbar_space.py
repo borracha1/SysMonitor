@@ -335,10 +335,10 @@ class TaskbarSpaceIntegrationTests(unittest.TestCase):
                     window._maintain_position()
                     master.update()
                     self.assertEqual(window._space_level, level)
-                    self.assertEqual(window._net_active, level == 0)
+                    self.assertEqual(window._net_active, level < 2)
                     self.assertTrue(window.net_split)
                     self.assertEqual(cfg['window']['net_split'], 'true')
-                    self.assertEqual(window.lbl_mem.winfo_manager(), '' if level == 2 else 'place')
+                    self.assertEqual(window.lbl_mem.winfo_manager(), '' if level >= 1 else 'place')
                     self.assertEqual(window.embed_width, (w0, w1, w2)[level])
                     a, b = ns['_win_rect'](emb.hwnd), ns['_win_rect'](emb.catcher_hwnd)
                     self.assertEqual((a.left, a.top, a.right, a.bottom),

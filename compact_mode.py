@@ -8,7 +8,7 @@ COLUMNS = ('net', 'ping', 'hw', 'mem', 'disk')
 ITEMS = ('net', 'net_split', 'ping', 'hw', 'mem', 'disk')
 DEFAULT_COMPACT = {
     'net': True,
-    'net_split': False,
+    'net_split': True,
     'ping': True,
     'hw': True,
     'mem': False,
@@ -75,7 +75,13 @@ def save_compact_mode(path, cfg, values):
 
 
 def visible_for_level(level, compact, *, net_available, ping_enabled, disk_enabled):
-    """Return which columns (and net_split) are shown at a given taskbar space level."""
+    """Return which columns (and net_split) are shown at a given taskbar space level.
+
+    Level 0: full widget (every enabled column + v4/v6 split when available).
+    Level 1: user's chosen compact selection (keeps v4/v6 split if checked).
+    Level 2: emergency compact fallback — same columns as level 1, collapsing
+             v4/v6 split to totals if level 1 still does not fit.
+    """
     net_available = bool(net_available)
     ping_enabled = bool(ping_enabled)
     disk_enabled = bool(disk_enabled)
@@ -88,19 +94,15 @@ def visible_for_level(level, compact, *, net_available, ping_enabled, disk_enabl
             'mem': True,
             'disk': disk_enabled,
         }
-    if level == 1:
-        keep_split = bool(net_available and compact.get('net', True) and compact.get('net_split', False))
-        return {
-            'net': True,
-            'net_split': keep_split,
-            'ping': ping_enabled,
-            'hw': True,
-            'mem': True,
-            'disk': disk_enabled,
-        }
+    keep_split = (
+        level == 1
+        and net_available
+        and bool(compact.get('net', True))
+        and bool(compact.get('net_split', True))
+    )
     vis = {
         'net': bool(compact.get('net', True)),
-        'net_split': bool(net_available and compact.get('net', True) and compact.get('net_split', False)),
+        'net_split': keep_split,
         'ping': bool(ping_enabled and compact.get('ping', True)),
         'hw': bool(compact.get('hw', True)),
         'mem': bool(compact.get('mem', False)),
@@ -108,5 +110,5 @@ def visible_for_level(level, compact, *, net_available, ping_enabled, disk_enabl
     }
     if not any(vis[col] for col in COLUMNS):
         vis['net'] = True
-        vis['net_split'] = bool(net_available and compact.get('net_split', False))
+        vis['net_split'] = bool(level == 1 and net_available and compact.get('net_split', True))
     return vis

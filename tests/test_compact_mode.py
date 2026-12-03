@@ -63,13 +63,12 @@ class PureCompactModeTests(unittest.TestCase):
             self.assertEqual(cm.load_compact_mode(reloaded), saved)
             self.assertEqual(cm.load_compact_mode(cfg), saved)
 
-    def test_level_1_keeps_split_if_user_wants_split_in_compact_mode(self):
+    def test_level_1_applies_user_compact_and_level_2_collapses_split(self):
         keep_split = {'net': True, 'net_split': True, 'ping': False, 'hw': True, 'mem': False, 'disk': True}
         v1 = cm.visible_for_level(1, keep_split, net_available=True, ping_enabled=True, disk_enabled=True)
-        self.assertTrue(v1['net_split'])
-        self.assertTrue(v1['ping'])
+        self.assertEqual(v1, {'net': True, 'net_split': True, 'ping': False, 'hw': True, 'mem': False, 'disk': True})
         v2 = cm.visible_for_level(2, keep_split, net_available=True, ping_enabled=True, disk_enabled=True)
-        self.assertEqual(v2, {'net': True, 'net_split': True, 'ping': False, 'hw': True, 'mem': False, 'disk': True})
+        self.assertEqual(v2, {'net': True, 'net_split': False, 'ping': False, 'hw': True, 'mem': False, 'disk': True})
 
     def test_fallback_keeps_net_if_only_disabled_column_was_selected(self):
         only_ping = {'net': False, 'net_split': False, 'ping': True, 'hw': False, 'mem': False, 'disk': False}
@@ -182,7 +181,7 @@ class CompactWidgetIntegrationTests(unittest.TestCase):
         w = self.window
         self.cfg['compact_mode'] = {'net': 'true', 'net_split': 'true', 'ping': 'false',
                                     'hw': 'true', 'mem': 'false', 'disk': 'true'}
-        w._apply_space_level(2)
+        w._apply_space_level(1)
         self.master.update()
         self.assertTrue(w._net_active)
         self.assertEqual(len(w._net_cells), 8)
@@ -222,6 +221,49 @@ class CompactWidgetIntegrationTests(unittest.TestCase):
 
     def test_taskbar_menu_has_compact_mode_entry(self):
         self.assertIsNotNone(self.window._menu.index('Modo compacto…'))
+
+    def test_bug_2026_12_02_compact_removes_mem_and_disk_immediately_and_keeps_v4_v6_when_it_fits(self):
+        """Regression: when full layout does not fit, level 1 applies user's compact selection
+        immediately (hiding MEM/Disk) and keeps v4/v6 split visible instead of eating v4/v6."""
+        from taskbar_space import SpaceSnapshot
+        w = self.window
+        w0, w1, w2 = w._taskbar_widths()
+        self.assertGreater(w0, w1)
+        self.assertGreater(w1, w2)
+        tr = self.ns['_win_rect'](w.embedder.tray)
+        bounds = (tr.left, tr.top, tr.right, tr.bottom)
+        # Space fits level 1 (no MEM/Disk, with v4/v6 split) but not full level 0.
+        avail = w1 + 8
+        self.assertLess(avail, w0)
+        self.space.snapshot.return_value = SpaceSnapshot(
+            w.embedder.tray, bounds, (tr.left + 10, tr.left + 10 + avail), (tr.right - 200, tr.right))
+        w._maintain_position()
+        self.master.update()
+        self.assertEqual(w._space_level, 1)
+        self.assertTrue(w._net_active)
+        self.assertEqual(len(w._net_cells), 8)
+        self.assertEqual(w.lbl_mem.winfo_manager(), '')
+        self.assertEqual(w.lbl_disk_icon.winfo_manager(), '')
+
+        # Only when space drops below w1 does level 2 collapse v4/v6 to totals (still hiding MEM/Disk).
+        self.space.snapshot.return_value = SpaceSnapshot(
+            w.embedder.tray, bounds, (tr.left + 10, tr.left + 10 + w2 + 4), (tr.right - 200, tr.right))
+        w._maintain_position()
+        self.master.update()
+        self.assertEqual(w._space_level, 2)
+        self.assertFalse(w._net_active)
+        self.assertEqual(w.lbl_mem.winfo_manager(), '')
+        self.assertEqual(w.lbl_disk_icon.winfo_manager(), '')
+
+    def test_bug_2026_12_02_unchecking_mem_and_disk_with_split_off_never_keeps_mem_or_disk_at_level_1(self):
+        w = self.window
+        self.cfg['compact_mode'] = {'net': 'true', 'net_split': 'false', 'ping': 'true',
+                                    'hw': 'true', 'mem': 'false', 'disk': 'false'}
+        w._apply_space_level(1)
+        self.master.update()
+        self.assertEqual(w.lbl_mem.winfo_manager(), '')
+        self.assertEqual(w.lbl_disk_icon.winfo_manager(), '')
+        self.assertFalse(w._net_active)
 
 
 if __name__ == '__main__':

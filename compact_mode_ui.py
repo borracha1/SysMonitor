@@ -66,7 +66,8 @@ class CompactModeEditor:
         ttk.Label(
             frame,
             text='Pelo menos um item precisa ficar marcado.\n'
-                 'No nível completo, tudo continua aparecendo normalmente.',
+                 'Quando faltar espaço, mostra só os itens marcados.\n'
+                 'Se ainda não couber, junta o tráfego em total.',
             foreground='#555555',
             justify='left',
         ).pack(anchor='w', pady=(10, 4))

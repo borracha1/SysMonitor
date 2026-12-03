@@ -59,7 +59,7 @@ class NetCellWindowTests(unittest.TestCase):
         self.addCleanup(self.window._destroy)
         self.window.root.after_cancel(self.window._after_id)
         self.window._after_id = None
-        self.window._apply_space_level(1)
+        self.window._apply_space_level(2)
         self.tick()
         self.assertFalse(self.window._net_active)
         self.ns['_log_event'].reset_mock()
@@ -160,7 +160,7 @@ class NetCellWindowTests(unittest.TestCase):
         self.remove_hook()
         self.tick()
         self.assertTrue(self.window._net_active)
-        self.window._apply_space_level(1)
+        self.window._apply_space_level(2)
         self.refuse_cells()
         self.activate()
         self.assertEqual(len(refusal_logs()), 2)
