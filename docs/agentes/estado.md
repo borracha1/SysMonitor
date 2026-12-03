@@ -1,6 +1,10 @@
-Atualizado em 2026-12-01 (1.3.0 publicada)
+Atualizado em 2026-12-03 (1.3.1 publicada)
 
 # Estado e histórico
+## Versão 1.3.1 publicada (2026-12-03)
+- Correção do modo compacto (`compact_mode.py`, `compact_mode_ui.py`): quando não cabe o completo (`level=0`), o `level=1` agora aplica imediatamente os checkboxes escolhidos pelo usuário (removendo MEM/Discos já no nível 1 e mantendo `v4/v6` separados por padrão, `DEFAULT_COMPACT['net_split'] = True`); só no `level=2` (aperto extremo) recolhe `v4/v6` para total `↑/↓`.
+- Release oficial v1.3.1 (2026-12-03, aprovada pelo Mateus após teste real: "pode subir no git e comitar, ficou bom"): seção A reconferida — `gitleaks dir` e `gitleaks git` limpos (0 vazamentos); `requirements-build.txt` inalterado e `pip-audit` sem vulnerabilidades conhecidas; código novo sem rede, sem novas dependências e sem privilégio elevado. 585 testes OK (`py -3.12 -m unittest discover -s tests`), `--verificar` 1.3.1 OK, `py_compile` OK. Pendente igual: assinatura de código. Setup SHA-256 `6423a6d1e6ed318d23eb5b907d1483bb5c942483a203f6706ac6c8f7852e7db8`. `versao-1.3.1` mesclada na `main` (fast-forward), tag `v1.3.1`.
+
 ## Versão 1.3.0 publicada (2026-12-01)
 - Janelas de Tráfego, Latência e Discos: clique na barra passa para `<ButtonPress-1>` + `<ButtonRelease-1>` (fechando hover antes) e `bring_window_to_front()` (pulso `-topmost`, `SW_RESTORE` condicional, `SetForegroundWindow`, `focus_force` e `after_idle`) para abrir na frente sem minimizar/sumir atrás de outros apps.
 - Espaçamento entre colunas no modo taskbar reduzido de 10 px para 5 px (`_embedded_columns`).
