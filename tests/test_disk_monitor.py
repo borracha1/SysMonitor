@@ -100,9 +100,12 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(view, [{
             'key': (1, ('D',)),
             'title': 'Disco 1 · ST2000DM008',
+            'temp_text': '', 'temp_color': '#fff',
             'activity': '87%', 'activity_fraction': 0.87, 'activity_color': '#warn',
             'read_rate': '120 MB/s', 'write_rate': '0 B/s',
-            'volumes': [{'letter': 'D', 'name': 'D:  Dados', 'fraction': 0.9, 'bar_color': '#high',
+            'volumes': [{'letter': 'D', 'name': 'D:  Dados', 'fraction': 0.9, 'percent': 90,
+                         'percent_text': '90%', 'bar_color': '#high', 'space_level': 'high',
+                         'recommendation': 'Espaço crítico (90%) — libere arquivos para evitar lentidão',
                          'space': '900,0 GB / 1,0 TB', 'free': '100,0 GB livre'}]}])
 
     def test_unknown_values_show_dashes(self):
@@ -114,8 +117,9 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(view['activity_color'], '#fff')
         self.assertEqual(view['read_rate'], '--')
         self.assertEqual(view['write_rate'], '--')
-        self.assertEqual(view['volumes'][0], {'letter': 'C', 'name': 'C:', 'fraction': None, 'bar_color': '#fff',
-                                              'space': '-- / --', 'free': '-- livre'})
+        self.assertEqual(view['volumes'][0], {'letter': 'C', 'name': 'C:', 'fraction': None, 'percent': None,
+                                              'percent_text': '--', 'bar_color': '#fff', 'space_level': 'none',
+                                              'recommendation': '', 'space': '-- / --', 'free': '-- livre'})
 
 
 class SpaceColorTests(unittest.TestCase):

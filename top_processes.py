@@ -10,35 +10,43 @@ import threading
 import time
 
 TOP_N = 3
+TOP_IO_DETAIL_N = 5
 IGNORED_NAMES = frozenset({'system idle process'})
 PRIME_WAIT_S = 0.5  # Between the priming read (always 0 %) and the one that is published.
 
-ProcRow = namedtuple('ProcRow', 'pid name cpu rss io', defaults=(0.0,))  # cpu: psutil percent (100 per logical CPU); io: read+write B/s
+ProcRow = namedtuple('ProcRow', 'pid name cpu rss io io_read io_write', defaults=(0.0, 0.0, 0.0))  # cpu: psutil percent (100 per logical CPU); io: read+write B/s
 Entry = namedtuple('Entry', 'name value percent')  # CPU: value == percent of the machine; I/O: value == B/s
-TopLists = namedtuple('TopLists', 'cpu mem io', defaults=([],))
+DiskIoEntry = namedtuple('DiskIoEntry', 'name read write total')  # read/write/total in B/s
+TopLists = namedtuple('TopLists', 'cpu mem io io_detail', defaults=([], ()))
 
 
 def top_lists(rows, cpu_count, total_ram):
     """Sum the rows by program name and return the TOP_N largest of each kind."""
     cpus = max(1, cpu_count or 1)
-    totals = {}  # lower-case name -> [display name, cpu, rss, io]
-    for pid, name, cpu, rss, io in rows:
+    totals = {}  # lower-case name -> [display name, cpu, rss, io, io_read, io_write]
+    for row in rows:
+        pid, name, cpu, rss, io, *rest = row
+        io_read = rest[0] if len(rest) > 0 else 0.0
+        io_write = rest[1] if len(rest) > 1 else 0.0
         if pid == 0 or name.lower() in IGNORED_NAMES:
             continue
-        item = totals.setdefault(name.lower(), [name, 0.0, 0, 0.0])
+        item = totals.setdefault(name.lower(), [name, 0.0, 0, 0.0, 0.0, 0.0])
         item[1] += cpu or 0.0
         item[2] += rss or 0
         item[3] += io or 0.0
+        item[4] += io_read or 0.0
+        item[5] += io_write or 0.0
 
-    def largest(index, build):
+    def largest(index, build, limit=TOP_N):
         items = [item for item in totals.values() if item[index] > 0]
         items.sort(key=lambda item: (-item[index], item[0].lower()))
-        return [build(item) for item in items[:TOP_N]]
+        return [build(item) for item in items[:limit]]
 
     return TopLists(
         largest(1, lambda item: Entry(item[0], item[1] / cpus, item[1] / cpus)),
         largest(2, lambda item: Entry(item[0], item[2], 100.0 * item[2] / total_ram if total_ram else 0.0)),
-        largest(3, lambda item: Entry(item[0], item[3], 0.0)))
+        largest(3, lambda item: Entry(item[0], item[3], 0.0)),
+        tuple(largest(3, lambda item: DiskIoEntry(item[0], item[4], item[5], item[3]), limit=TOP_IO_DETAIL_N)))
 
 
 # -- formatting ---------------------------------------------------------------
@@ -160,16 +168,18 @@ class ProcessSampler:
             if proc.pid == 0:
                 continue
             key = (proc.pid, proc.created)
-            current[key] = (proc.cpu_s, proc.io_read + proc.io_write)
+            current[key] = (proc.cpu_s, proc.io_read, proc.io_write)
             before = self._previous.get(key)
-            cpu = io = 0.0
+            cpu = io = io_read_rate = io_write_rate = 0.0
             if before is not None and elapsed and elapsed > 0:
                 if proc.cpu_s >= before[0]:
                     cpu = 100.0 * (proc.cpu_s - before[0]) / elapsed
-                total = proc.io_read + proc.io_write
-                if total >= before[1]:
-                    io = (total - before[1]) / elapsed
-            rows.append(ProcRow(proc.pid, proc.name, cpu, proc.rss, io))
+                if proc.io_read >= before[1]:
+                    io_read_rate = (proc.io_read - before[1]) / elapsed
+                if proc.io_write >= before[2]:
+                    io_write_rate = (proc.io_write - before[2]) / elapsed
+                io = io_read_rate + io_write_rate
+            rows.append(ProcRow(proc.pid, proc.name, cpu, proc.rss, io, io_read_rate, io_write_rate))
         self._previous, self._previous_at = current, now
         return top_lists(rows, self.cpu_count, self.total_ram)
 

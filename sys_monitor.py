@@ -43,13 +43,14 @@ import tkinter.font as tkfont
 
 from sensors import SensorReader
 from ping_monitor import (PingMonitor, ping_settings, parse_ping_groups, fmt_ping_line,
-                          ping_has_problem, ping_marker, ping_column_width, initial_ping_family)
+                          ping_has_problem, ping_marker, ping_column_width, initial_ping_family,
+                          show_toast)
 from ping_config import save_ping_settings, save_window_settings
 from net_split import PacketCounters, split_rates, net_column_width, net_family_at, is_click
 from traffic_history import TrafficHistory, TrafficRecorder
 from traffic_history_ui import LatencyHistoryWindow, TrafficHistoryWindow
 from top_processes import TopProcessesMonitor
-from disk_monitor import DiskMonitor, alert_disk
+from disk_monitor import DiskMonitor, DiskSpaceNotifier, alert_disk
 from disk_ui import DiskWindow
 from hover_tooltip import HoverTooltip
 from taskbar_space import TaskbarSpaceMonitor, choose_layout
@@ -191,6 +192,9 @@ DEFAULTS = {
         "mute_after_alerts": "5",  # 0 disables per-IP unstable notification muting
         "mute_window_s": "120",
         "unmute_after_s": "1800",
+    },
+    "disk": {
+        "notify_low_space": "true",
     },
 }
 
@@ -1945,9 +1949,25 @@ def main():
     TOP_PROCESSES.start()
 
     global DISK_MONITOR, DISK_UI
-    DISK_MONITOR = DiskMonitor(log=_log_event)
+    notifier_cls = globals().get("DiskSpaceNotifier")
+    toast_fn = globals().get("show_toast")
+    on_disk_snap = None
+    if notifier_cls is not None and toast_fn is not None:
+        on_disk_snap = notifier_cls(
+            toast_fn,
+            lambda: load_preferences(cfg),
+            enabled=cfg.getboolean("disk", "notify_low_space", fallback=True),
+            log=_log_event,
+        ).check
+    if on_disk_snap is not None:
+        DISK_MONITOR = DiskMonitor(log=_log_event, on_snapshot=on_disk_snap)
+    else:
+        DISK_MONITOR = DiskMonitor(log=_log_event)
     DISK_MONITOR.start()
-    DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg))
+    try:
+        DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg), top_processes=TOP_PROCESSES)
+    except TypeError:
+        DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg))
 
     space_monitor = TaskbarSpaceMonitor(_log_event) if mode == 'taskbar' else None
     if space_monitor is not None:
