@@ -1,4 +1,4 @@
-Atualizado em 2026-12-03 (1.3.1 publicada)
+Atualizado em 2026-12-04 (1.4.0 publicada)
 
 # SysMonitor · entrada para agentes
 Monitor local de rede, CPU, GPU e memória para usuários de Windows com HVCI ativo.
@@ -31,6 +31,9 @@ Inclui a 1.0.3 (avisos por família), o histórico (5/15 min/1 h/4 h, zoom, sele
 | histórico, limitações, pendências ou versão | [estado.md](estado.md) |
 | discos: coluna do widget, janela Discos, E/S por processo | [interface.md](interface.md), [arquitetura.md](arquitetura.md), [sensores-coleta.md](sensores-coleta.md) e [telas.md](telas.md) |
 | tooltip do top 3 de CPU/MEM (widget e bandeja) | [interface.md](interface.md), [arquitetura.md](arquitetura.md) e [armadilhas.md](armadilhas.md) |
+
+## Versão 1.4.0 (publicada)
+Hover nos gráficos de **Tráfego** e **Latência e perda**: ao passar o mouse sobre os gráficos, mostra linha vertical guia, marcadores sobre as curvas ativas e caixa de detalhes com horário (ou intervalo/pico em pixels agregados), velocidades ↓/↑ ou RTT por IP configurado e estado de perda, respeitando o filtro clicável da legenda, buracos de coleta, arraste de seleção, zoom e atualização automática. Publicada em 2026-12-04: `main` = `versao-1.4`, tag `v1.4.0`, release oficial (Latest). 599 testes OK. `version.py` = 1.4.0.
 
 ## Versão 1.3.1 (publicada)
 Correção do modo compacto: aplica imediatamente os itens escolhidos no nível 1 (ocultando MEM/Discos e mantendo `v4/v6` separados por padrão quando couber), deixando o total `↑/↓` só para aperto extremo (nível 2). Publicada em 2026-12-03: `main` = `versao-1.3.1`, tag `v1.3.1`, release oficial (Latest). 585 testes OK. `version.py` = 1.3.1.
