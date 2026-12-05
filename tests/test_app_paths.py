@@ -59,4 +59,4 @@ class EntryPointPathsTests(unittest.TestCase):
 
     def test_version(self):
         import version
-        self.assertEqual(version.__version__, '1.3.1')
+        self.assertEqual(version.__version__, '1.4.0')

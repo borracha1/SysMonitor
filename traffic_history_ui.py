@@ -7,8 +7,9 @@ import ctypes
 from ctypes import wintypes
 import tkinter as tk
 
-from traffic_history import (KIND_SERIES, ZOOM_STEP, build_chart, selection_view, summarize,
-                             x_to_time, zoom_view)
+from traffic_history import (KIND_SERIES, ZOOM_STEP, build_chart, format_hover_details,
+                             hover_sample, hover_time_formatter, place_tooltip_box,
+                             selection_view, summarize, x_to_time, zoom_view)
 
 BG = '#15171a'
 FG = '#e6e6e6'
@@ -24,6 +25,10 @@ PING_WORST_COLOR = '#9aa0a6'
 PING_WORST_DASH = (4, 3)
 DIM_FG = '#8a8f96'
 SELECTION_OUTLINE = '#7fb3e6'
+HOVER_LINE = '#7a828e'
+TOOLTIP_BG = '#22262c'
+TOOLTIP_BORDER = '#4b535e'
+HOVER_DOT_RADIUS = 3.5
 MARK_COLORS = {1: '#6b2a2a', 2: '#d83a3a'}
 WIDTH, HEIGHT = 800, 420
 MIN_WIDTH, MIN_HEIGHT = 640, 340
@@ -134,6 +139,9 @@ class HistoryWindow:
         self._summary_shown = False
         self._chart = None
         self._drag = None
+        self._hover_pos = None
+        self._hover_labels = {}
+        self._hover_series = frozenset()
         self._after_id = None
         self._raise_id = None
 
@@ -173,6 +181,9 @@ class HistoryWindow:
         self._summary_shown = False
         self._chart = None
         self._drag = None
+        self._hover_pos = None
+        self._hover_labels = {}
+        self._hover_series = frozenset()
         self.view = None
         after_id, self._after_id = self._after_id, None
         raise_id, self._raise_id = self._raise_id, None
@@ -214,6 +225,8 @@ class HistoryWindow:
         self.canvas.bind('<ButtonPress-1>', self._drag_start)
         self.canvas.bind('<B1-Motion>', self._drag_move)
         self.canvas.bind('<ButtonRelease-1>', self._drag_end)
+        self.canvas.bind('<Motion>', self._on_motion)
+        self.canvas.bind('<Leave>', self._on_leave)
         self.canvas.bind('<MouseWheel>', self._on_wheel)
         bring_window_to_front(window)
         self._schedule_raise()
@@ -328,6 +341,7 @@ class HistoryWindow:
         x0, y0, x1, y1 = chart.plot
         if not (x0 <= event.x <= x1 and y0 <= event.y <= y1):
             return
+        self._clear_hover()
         item = self.canvas.create_rectangle(event.x, y0, event.x, y1, fill=SELECTED_BG,
                                             stipple='gray25', outline=SELECTION_OUTLINE)
         # The range on screen now: the clock and the window may change during the drag.
@@ -361,6 +375,91 @@ class HistoryWindow:
             return
         self.canvas.delete(drag['item'])
         self.redraw()
+
+    def _on_motion(self, event):
+        if self._drag is not None:
+            return
+        self._hover_pos = (event.x, event.y)
+        self._draw_hover()
+
+    def _on_leave(self, event):
+        self._hover_pos = None
+        self._clear_hover()
+
+    def _clear_hover(self):
+        if self.canvas is not None:
+            self.canvas.delete('hover')
+
+    def _hover_dots(self, sample):
+        """[(y, colour)] for the point markers of this kind, back to front."""
+        return ()
+
+    def _hover_row_color(self, key):
+        return {
+            'down': self.accent_down,
+            'up': self.accent_up,
+            'ping': PING_COLOR,
+            'ping2': PING2_COLOR,
+            'pingw': PING_WORST_COLOR,
+            'loss1': MARK_COLORS[1],
+            'loss2': MARK_COLORS[2],
+            'loss0': DIM_FG,
+        }.get(key, FG)
+
+    def _draw_hover(self):
+        canvas = self.canvas
+        if canvas is None:
+            return
+        canvas.delete('hover')
+        if self._drag is not None or self._hover_pos is None or self._chart is None:
+            return
+        mx, my = self._hover_pos
+        sample = hover_sample(self._chart, mx, my)
+        if sample is None:
+            return
+        _, y0, _, y1 = self._chart.plot
+        canvas.create_line(sample.x, y0, sample.x, y1, fill=HOVER_LINE, dash=(3, 3), width=1,
+                           tags=('hover',))
+        r = HOVER_DOT_RADIUS
+        for y_val, color in self._hover_dots(sample):
+            if y_val is not None:
+                canvas.create_oval(sample.x - r, y_val - r, sample.x + r, y_val + r,
+                                   fill=color, outline=BG, width=1.5, tags=('hover',))
+        fmt_time = None
+        if self._chart.start is not None and self._chart.span_s is not None:
+            fmt_time = hover_time_formatter(self._chart.start, self._chart.start + self._chart.span_s)
+        header, rows = format_hover_details(sample, self.kind, self._hover_series, self.fmt_speed,
+                                            ping_labels=self._hover_labels, fmt_time=fmt_time)
+        if not rows:
+            return
+        pad_x, pad_y, line_h = 9, 6, 17
+        canvas.create_text(pad_x, pad_y, text=header, fill=FG, font=('Segoe UI', 9, 'bold'),
+                           anchor='nw', tags=('hover', 'hover_box', 'hover_text'))
+        for idx, (key, text) in enumerate(rows, start=1):
+            ry = pad_y + idx * line_h + 2
+            dot_color = self._hover_row_color(key)
+            if key in ('loss1', 'loss2'):
+                canvas.create_rectangle(pad_x, ry + 2, pad_x + 5, ry + 13, fill=dot_color, outline='',
+                                        tags=('hover', 'hover_box'))
+            else:
+                canvas.create_oval(pad_x, ry + 4, pad_x + 7, ry + 11, fill=dot_color, outline='',
+                                   tags=('hover', 'hover_box'))
+            canvas.create_text(pad_x + 12, ry, text=text, fill=FG, font=('Segoe UI', 9),
+                               anchor='nw', tags=('hover', 'hover_box', 'hover_text'))
+        bbox = canvas.bbox('hover_text')
+        if isinstance(bbox, tuple) and len(bbox) == 4 and all(isinstance(v, (int, float)) for v in bbox):
+            box_w = bbox[2] + pad_x
+            box_h = bbox[3] + pad_y
+        else:
+            max_chars = max([len(header)] + [len(text) + 2 for _, text in rows])
+            box_w = max_chars * 7 + pad_x * 2
+            box_h = (1 + len(rows)) * line_h + pad_y * 2 + 2
+        left, top = place_tooltip_box(sample.x, my, box_w, box_h, self._chart.plot)
+        canvas.create_rectangle(left, top, left + box_w, top + box_h,
+                                fill=TOOLTIP_BG, outline=TOOLTIP_BORDER, width=1,
+                                tags=('hover', 'hover_bg'))
+        canvas.move('hover_box', left, top)
+        canvas.tag_raise('hover_box', 'hover_bg')
 
     def _series_labels(self, points, legend=False):
         """Text of the series whose name depends on the data; {} when the kind has none."""
@@ -426,7 +525,10 @@ class HistoryWindow:
         start, end = self._current_range()
         series = self._visible_series()
         points = self.history.points_between(self.family, start, end)
-        self._update_legend_text(self._series_labels(points, legend=True))
+        legend_labels = self._series_labels(points, legend=True)
+        self._hover_labels = legend_labels
+        self._hover_series = series
+        self._update_legend_text(legend_labels)
         self._update_summary(points, start, end, series,
                              {name: text for name, text in self._series_labels(points).items() if text})
         chart = self._chart = build_chart(points, canvas.winfo_width(), canvas.winfo_height(),
@@ -451,6 +553,8 @@ class HistoryWindow:
         if not points:
             message = 'Coletando dados…' if self.view is None else 'Sem dados neste trecho'
             canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=message, fill=FG)
+        elif self._hover_pos is not None:
+            self._draw_hover()
 
 
 class TrafficHistoryWindow(HistoryWindow):
@@ -467,6 +571,9 @@ class TrafficHistoryWindow(HistoryWindow):
 
     def _lines(self, chart):
         return ((chart.up, self.accent_up, None), (chart.down, self.accent_down, None))
+
+    def _hover_dots(self, sample):
+        return ((sample.y_up, self.accent_up), (sample.y_down, self.accent_down))
 
 
 class LatencyHistoryWindow(HistoryWindow):
@@ -509,3 +616,6 @@ class LatencyHistoryWindow(HistoryWindow):
     def _lines(self, chart):
         return ((chart.ping_worst, PING_WORST_COLOR, PING_WORST_DASH), (chart.ping2, PING2_COLOR, None),
                 (chart.ping, PING_COLOR, None))
+
+    def _hover_dots(self, sample):
+        return ((sample.y_worst, PING_WORST_COLOR), (sample.y_ping2, PING2_COLOR), (sample.y_ping, PING_COLOR))

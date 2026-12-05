@@ -3,6 +3,7 @@
 No Tk here. All file I/O runs on the TrafficRecorder thread, so a slow disk
 never delays the widget's collection or its interface.
 """
+from bisect import bisect_left
 from collections import deque, namedtuple
 import math
 import os
@@ -278,7 +279,16 @@ ZOOM_STEP = 0.75
 
 # plot: the only panel (zoom and selection use its x range). y_ticks belong to the traffic
 # kind (Mbps), ping_ticks to the latency kind (ms); what the kind does not draw stays empty.
-Chart = namedtuple('Chart', 'plot down up bands x_ticks y_ticks ping ping_ticks ping2 ping_worst')
+ChartSample = namedtuple(
+    'ChartSample',
+    'x first last count down up mark ping ping2 worst y_down y_up y_ping y_ping2 y_worst',
+)
+Chart = namedtuple(
+    'Chart',
+    'plot down up bands x_ticks y_ticks ping ping_ticks ping2 ping_worst samples start span_s',
+    defaults=((), None, None),
+)
+HOVER_MIN_SNAP_PX = 16.0
 
 
 def local_hhmm(epoch):
@@ -287,6 +297,16 @@ def local_hhmm(epoch):
 
 def local_hhmmss(epoch):
     return time.strftime('%H:%M:%S', time.localtime(epoch))
+
+
+def local_date_hhmmss(epoch):
+    return time.strftime('%d/%m %H:%M:%S', time.localtime(epoch))
+
+
+def hover_time_formatter(start, end):
+    if time.localtime(start)[:3] != time.localtime(end)[:3]:
+        return local_date_hhmmss
+    return local_hhmmss
 
 
 def _larger(first, second):
@@ -315,10 +335,11 @@ def build_chart(points, width, height, end, span_s, series=ALL_SERIES, fmt_time=
         x = x0 + int((point.epoch - start) / span_s * pixels)
         group = groups.get(x)
         if group is None:
-            groups[x] = dict(first=point.epoch, last=point.epoch, down=point.down, up=point.up,
+            groups[x] = dict(first=point.epoch, last=point.epoch, count=1, down=point.down, up=point.up,
                              ping=point.ping, ping2=point.ping2, worst=point.worst, mark=point.mark)
         else:
             group['last'] = point.epoch
+            group['count'] += 1
             for name in ('down', 'up', 'ping', 'ping2', 'worst'):
                 group[name] = _larger(group[name], getattr(point, name))
             group['mark'] = max(group['mark'], point.mark)
@@ -371,6 +392,32 @@ def build_chart(points, width, height, end, span_s, series=ALL_SERIES, fmt_time=
         bands = sorted(((x, min(x + band_width, x1), group['mark']) for x, group in ordered if group['mark']),
                        key=lambda band: band[2])
 
+    ping_top = ping_peak or 1
+    samples = []
+    for x, group in ordered:
+        if kind == 'traffic':
+            y_down = y1 - (group['down'] / speed_top) * (y1 - y0) if 'down' in series and group['down'] is not None else None
+            y_up = y1 - (group['up'] / speed_top) * (y1 - y0) if 'up' in series and group['up'] is not None else None
+            if y_down is None and y_up is None:
+                continue
+            samples.append(ChartSample(
+                x, group['first'], group['last'], group['count'],
+                group['down'], group['up'], group['mark'], None, None, None,
+                y_down, y_up, None, None, None,
+            ))
+        else:
+            y_ping = y1 - (group['ping'] / ping_top) * (y1 - y0) if 'ping' in series and group['ping'] is not None else None
+            y_ping2 = y1 - (group['ping2'] / ping_top) * (y1 - y0) if 'ping2' in series and group['ping2'] is not None else None
+            y_worst = y1 - (group['worst'] / ping_top) * (y1 - y0) if 'pingw' in series and group['worst'] is not None else None
+            has_loss = 'loss' in series and (group['mark'] > 0 or series == {'loss'})
+            if y_ping is None and y_ping2 is None and y_worst is None and not has_loss:
+                continue
+            samples.append(ChartSample(
+                x, group['first'], group['last'], group['count'],
+                None, None, group['mark'], group['ping'], group['ping2'], group['worst'],
+                None, None, y_ping, y_ping2, y_worst,
+            ))
+
     step = next((step for step in TICK_STEPS if span_s / step <= 5), TICK_STEPS[-1])
     formatter = fmt_time or (local_hhmm if step >= 60 else local_hhmmss)
     tick = (int(start) + step - 1) // step * step
@@ -379,7 +426,83 @@ def build_chart(points, width, height, end, span_s, series=ALL_SERIES, fmt_time=
         x_ticks.append((x0 + (tick - start) / span_s * pixels, formatter(tick)))
         tick += step
     return Chart((x0, y0, x1, y1), down, up, bands, x_ticks, y_ticks, ping_lines['ping'], ping_ticks,
-                 ping_lines['ping2'], ping_lines['pingw'])
+                 ping_lines['ping2'], ping_lines['pingw'], tuple(samples), start, span_s)
+
+
+def hover_sample(chart, x, y):
+    """Nearest visible ChartSample to pointer (x, y) inside plot, or None in empty gaps."""
+    if chart is None or not chart.samples:
+        return None
+    x0, y0, x1, y1 = chart.plot
+    if not (x0 <= x <= x1 and y0 <= y <= y1):
+        return None
+    samples = chart.samples
+    xs = [s.x for s in samples]
+    idx = bisect_left(xs, x)
+    candidates = []
+    if idx > 0:
+        candidates.append(samples[idx - 1])
+    if idx < len(samples):
+        candidates.append(samples[idx])
+    best = min(candidates, key=lambda s: abs(s.x - x))
+    pixels = x1 - x0
+    max_dist = HOVER_MIN_SNAP_PX
+    if chart.span_s and chart.span_s > 0:
+        max_dist = max(HOVER_MIN_SNAP_PX, (GAP_S / 2) / chart.span_s * pixels)
+    if abs(best.x - x) > max_dist:
+        return None
+    return best
+
+
+def format_hover_details(sample, kind, series, fmt_speed, ping_labels=None, fmt_time=None):
+    """Return (header, [(series_key, text), ...]) for one hovered ChartSample."""
+    fmt = fmt_time or local_hhmmss
+    if sample.count > 1 and sample.first != sample.last:
+        header = f'{fmt(sample.first)} – {fmt(sample.last)} (pico)'
+    else:
+        header = fmt(sample.first)
+    rows = []
+    if kind == 'traffic':
+        if 'down' in series:
+            value = fmt_speed(sample.down) if sample.down is not None else '--'
+            rows.append(('down', f'↓ Download: {value}'))
+        if 'up' in series:
+            value = fmt_speed(sample.up) if sample.up is not None else '--'
+            rows.append(('up', f'↑ Upload: {value}'))
+    else:
+        labels = ping_labels or {}
+        for name, field, fallback in (('ping', 'ping', 'ping'), ('ping2', 'ping2', 'ping 2')):
+            if name not in series:
+                continue
+            value = getattr(sample, field)
+            label = labels.get(name, '')
+            if value is None and not label:
+                continue
+            shown = label or fallback
+            rows.append((name, f'{shown}: {value} ms' if value is not None else f'{shown}: --'))
+        if 'pingw' in series and sample.worst is not None:
+            shown = labels.get('pingw') or 'pior dos dois'
+            rows.append(('pingw', f'{shown}: {sample.worst} ms'))
+        if 'loss' in series:
+            if sample.mark == 2:
+                rows.append(('loss2', 'Perda: todos sem resposta'))
+            elif sample.mark == 1:
+                rows.append(('loss1', 'Perda: um IP sem resposta'))
+            elif series == {'loss'}:
+                rows.append(('loss0', 'Perda: sem falha'))
+    return header, rows
+
+
+def place_tooltip_box(anchor_x, anchor_y, box_w, box_h, plot, pad=12, margin=4):
+    """Keep the hover tooltip box inside the plot, flipping left near the right edge."""
+    x0, y0, x1, y1 = plot
+    left = anchor_x + pad
+    if left + box_w > x1 - margin:
+        left = anchor_x - pad - box_w
+    left = min(max(x0 + margin, left), max(x0 + margin, x1 - margin - box_w))
+    top = anchor_y - box_h / 2
+    top = min(max(y0 + margin, top), max(y0 + margin, y1 - margin - box_h))
+    return left, top
 
 
 def _slide(start, span, now):
