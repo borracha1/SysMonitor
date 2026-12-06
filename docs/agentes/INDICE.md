@@ -1,4 +1,4 @@
-Atualizado em 2026-12-05 (1.5.0 publicada)
+Atualizado em 2026-12-06 (1.5.1 na branch `versao-1.5.1`)
 
 # SysMonitor · entrada para agentes
 Monitor local de rede, CPU, GPU e memória para usuários de Windows com HVCI ativo.
@@ -31,6 +31,9 @@ Inclui a 1.0.3 (avisos por família), o histórico (5/15 min/1 h/4 h, zoom, sele
 | histórico, limitações, pendências ou versão | [estado.md](estado.md) |
 | discos: coluna do widget, janela Discos, E/S por processo | [interface.md](interface.md), [arquitetura.md](arquitetura.md), [sensores-coleta.md](sensores-coleta.md) e [telas.md](telas.md) |
 | tooltip do top 3 de CPU/MEM (widget e bandeja) | [interface.md](interface.md), [arquitetura.md](arquitetura.md) e [armadilhas.md](armadilhas.md) |
+
+## Versão 1.5.1 (branch `versao-1.5.1`, sem push/release)
+- Margens dinâmicas no gráfico de Tráfego/Latência (sem corte em rótulos largos como `159.4 Mbps`), temperatura de SSD SATA (`/ssd/`) com tolerância a falhas transitórias do LHM, processos por disco em tempo real via ETW (`SysMonitor-DiskIO.exe` sem janela de console + tarefa elevada `SysMonitor DiskIO`, widget sem admin), letras no cabeçalho dos discos (`Disco 0 (J:) · SSD 1TB`) e barra de filtro/ordenação (`Disco`, `Letra`, `Nome`, `Espaço usado`, `% de uso`). 634 testes OK. `version.py` = 1.5.1.
 
 ## Versão 1.5.0 (publicada)
 - **Tela `SysMonitor · Discos` evoluída (`disk_monitor.py`, `disk_ui.py`, `top_processes.py`):** programas usando disco agora (top 5 em E/S global aprox. com `↓ Leitura` e `↑ Escrita` separadas, botão `Monitor de Recursos`, coleta ativa só com a janela aberta), alertas e recomendações quando um volume atinge Warning/High (com `Limpeza de disco`, `Maiores pastas` sob demanda em thread própria e `Armazenamento` no `C:`), toast automático com histerese de 3% ao cruzar espaço crítico (`[disk] notify_low_space=true`), temperatura dos discos via LHM, percentual de espaço, resumo no topo e rolagem automática.

@@ -20,9 +20,9 @@ if (-not (Test-Path $py)) { & py -3.12 -m venv $venv; Check 'venv' }
 & $py -m PyInstaller --noconfirm --clean --distpath "$raiz\build\pyinstaller\dist" `
     --workpath "$raiz\build\pyinstaller\work" "$raiz\SysMonitor.spec"; Check 'PyInstaller'
 
-# 2. --verificar on both exes
+# 2. --verificar on all exes
 $dist = "$raiz\build\pyinstaller\dist\SysMonitor"
-foreach ($exe in 'SysMonitor.exe', 'SysMonitor-Bandeja.exe') {
+foreach ($exe in 'SysMonitor.exe', 'SysMonitor-Bandeja.exe', 'SysMonitor-DiskIO.exe') {
     $saida = & "$dist\$exe" --verificar 2>&1 | Out-String
     Write-Host $saida
     if ($LASTEXITCODE -ne 0 -or $saida -notmatch "SysMonitor $([regex]::Escape($versao))") {

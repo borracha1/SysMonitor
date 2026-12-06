@@ -44,9 +44,9 @@ class DiskWindowTests(unittest.TestCase):
     def test_show_builds_one_block_per_disk(self):
         self.ui.show()
         self.assertEqual(self.ui.window.title(), 'SysMonitor · Discos')
-        self.assertEqual(self.texts(), [['Disco 0 · Model 0', '87%', '1,0 KB/s', '0 B/s',
+        self.assertEqual(self.texts(), [['Disco 0 (C:) · Model 0', '87%', '1,0 KB/s', '0 B/s',
                                          ['C:  Dados']],
-                                        ['Disco 1 · Model 1', '87%', '1,0 KB/s', '0 B/s',
+                                        ['Disco 1 (D:, F:) · Model 1', '87%', '1,0 KB/s', '0 B/s',
                                          ['D:  Dados', 'F:  Dados']]])
         self.assertEqual(self.ui.blocks[0]['activity'].cget('fg'), '#ff9d5f')
         self.assertTrue(self.ui.blocks[0]['activity_bar'].find_all())

@@ -317,13 +317,17 @@ def _larger(first, second):
     return max(first, second)
 
 
-def build_chart(points, width, height, end, span_s, series=ALL_SERIES, fmt_time=None, kind='traffic'):
+def build_chart(points, width, height, end, span_s, series=ALL_SERIES, fmt_time=None, kind='traffic',
+                margin_left=None, margin_top=None, margin_right=None, margin_bottom=None):
     """Geometry only, one panel of the given kind ('traffic' or 'latency'); the series of the
     other kind are ignored. Each pixel keeps its largest values and worst mark, so short
     peaks and failures survive when there are more points than pixels."""
     series = frozenset(series) & KIND_SERIES[kind]
-    x0, y0 = MARGIN_LEFT, MARGIN_TOP
-    x1, y1 = width - MARGIN_RIGHT, height - MARGIN_BOTTOM[kind]
+    x0 = MARGIN_LEFT if margin_left is None else max(MARGIN_LEFT, int(margin_left))
+    y0 = MARGIN_TOP if margin_top is None else max(MARGIN_TOP, int(margin_top))
+    right = MARGIN_RIGHT if margin_right is None else max(MARGIN_RIGHT, int(margin_right))
+    bottom = MARGIN_BOTTOM[kind] if margin_bottom is None else max(MARGIN_BOTTOM[kind], int(margin_bottom))
+    x1, y1 = width - right, height - bottom
     if x1 - x0 < 2 or y1 - y0 < 4:
         return None
     pixels = x1 - x0

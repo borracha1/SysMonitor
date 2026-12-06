@@ -99,7 +99,7 @@ class ViewTests(unittest.TestCase):
         view = dm.disk_view(snap, PREFS, '#fff')
         self.assertEqual(view, [{
             'key': (1, ('D',)),
-            'title': 'Disco 1 · ST2000DM008',
+            'title': 'Disco 1 (D:) · ST2000DM008',
             'temp_text': '', 'temp_color': '#fff',
             'activity': '87%', 'activity_fraction': 0.87, 'activity_color': '#warn',
             'read_rate': '120 MB/s', 'write_rate': '0 B/s',
@@ -111,7 +111,7 @@ class ViewTests(unittest.TestCase):
     def test_unknown_values_show_dashes(self):
         snap = (dm.Disk(0, None, None, None, None, (dm.Volume('C', '', None, None, None),)),)
         view = dm.disk_view(snap, PREFS, '#fff')[0]
-        self.assertEqual(view['title'], 'Disco 0')
+        self.assertEqual(view['title'], 'Disco 0 (C:)')
         self.assertEqual(view['activity'], '--')
         self.assertIsNone(view['activity_fraction'])
         self.assertEqual(view['activity_color'], '#fff')

@@ -51,6 +51,7 @@ from traffic_history import TrafficHistory, TrafficRecorder
 from traffic_history_ui import LatencyHistoryWindow, TrafficHistoryWindow
 from top_processes import TopProcessesMonitor
 from disk_monitor import DiskMonitor, DiskSpaceNotifier, alert_disk
+from disk_etw import DiskEtwClient
 from disk_ui import DiskWindow
 from hover_tooltip import HoverTooltip
 from taskbar_space import TaskbarSpaceMonitor, choose_layout
@@ -2055,7 +2056,11 @@ def main():
     TOP_PROCESSES = TopProcessesMonitor(log=_log_event)
     TOP_PROCESSES.start()
 
-    global DISK_MONITOR, DISK_UI
+    global DISK_MONITOR, DISK_UI, DISK_ETW
+    etw_cls = globals().get("DiskEtwClient")
+    DISK_ETW = etw_cls() if etw_cls is not None else None
+    if DISK_ETW is not None:
+        DISK_ETW.start()
     notifier_cls = globals().get("DiskSpaceNotifier")
     toast_fn = globals().get("show_toast")
     on_disk_snap = None
@@ -2073,7 +2078,8 @@ def main():
     DISK_MONITOR.start()
     try:
         DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg),
-                             top_processes=TOP_PROCESSES, scale_fn=details_scale)
+                             top_processes=TOP_PROCESSES, scale_fn=details_scale,
+                             etw_client=DISK_ETW)
     except TypeError:
         DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg))
 
@@ -2180,6 +2186,8 @@ def main():
         collector.stop()
         TOP_PROCESSES.stop()
         DISK_MONITOR.stop()
+        if DISK_ETW is not None:
+            DISK_ETW.stop()
         if ping:
             ping.stop()
 
@@ -2187,5 +2195,9 @@ def main():
 if __name__ == "__main__":
     if is_self_check(sys.argv[1:]):
         sys.exit(run_self_check("widget", ("usage_limits_ui", "lhm_launcher", "tkinter.messagebox", "disk_ui",
-                                           "compact_mode", "compact_mode_ui", "ui_scale", "ui_scale_ui"), uia=True))
+                                           "disk_etw", "compact_mode", "compact_mode_ui",
+                                           "ui_scale", "ui_scale_ui"), uia=True))
+    if "--disk-etw-helper" in sys.argv[1:]:
+        from disk_etw import run_etw_helper_main
+        sys.exit(run_etw_helper_main())
     main()

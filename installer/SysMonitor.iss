@@ -51,6 +51,7 @@ Source: "..\build\lhm\*"; DestDir: "{app}\LibreHardwareMonitor"; Flags: recurses
 Source: "LibreHardwareMonitor.config"; DestDir: "{app}\LibreHardwareMonitor"; Flags: onlyifdoesntexist; Check: DeveCopiarLhm
 Source: "util-instalador.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "tarefa-lhm.xml"; DestDir: "{app}"; Flags: ignoreversion
+Source: "tarefa-disk-etw.xml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LEIA-ME.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -67,6 +68,7 @@ Filename: "{app}\app\SysMonitor.exe"; WorkingDir: "{app}\app"; Description: "Abr
 const
   RegKey = 'Software\SysMonitor';
   LhmTask = 'SysMonitor LHM';
+  EtwTask = 'SysMonitor DiskIO';
   PawnIOReleases = 'https://github.com/namazso/PawnIO.Setup/releases';
 
 var
@@ -74,7 +76,7 @@ var
   PrevInstalledLhm, PrevInstalledPawnIO: Boolean;
   PawnIOExistente, CopiarLhm: Boolean;
   PawnIOBaixado, PawnIOInstalado, PawnIOReiniciar: Boolean;
-  RemoverConfig, RemoverPawnIO, UninstLhm, UninstTarefa: Boolean;
+  RemoverConfig, RemoverPawnIO, UninstLhm, UninstTarefa, UninstEtw: Boolean;
   Avisos: String;
 
 function LerFlag(Nome: String): Boolean;
@@ -216,6 +218,7 @@ begin
   if CurStep = ssInstall then begin
     RodarOculto(Sys('taskkill.exe'), '/F /IM SysMonitor.exe');
     RodarOculto(Sys('taskkill.exe'), '/F /IM SysMonitor-Bandeja.exe');
+    RodarOculto(Sys('taskkill.exe'), '/F /IM SysMonitor-DiskIO.exe');
     if PrevInstalledLhm then begin
       ExtractTemporaryFile('util-instalador.ps1');
       RodarUtil(ExpandConstant('{tmp}'), '-Acao PararLhm -LhmDir "' + ExpandConstant('{app}\LibreHardwareMonitor') + '"');
@@ -230,6 +233,10 @@ begin
         RodarOculto(Sys('schtasks.exe'), '/run /tn "' + LhmTask + '"');
       end else
         Avisar('Não consegui criar a tarefa que abre o LibreHardwareMonitor no logon. Use "Abrir LibreHardwareMonitor" no menu do widget.');
+    end;
+    if RodarUtil(ExpandConstant('{app}'), '-Acao CriarTarefaEtw -LhmDir "' + ExpandConstant('{app}\app') + '"') = 0 then begin
+      RodarOculto(Sys('schtasks.exe'), '/run /tn "' + EtwTask + '"');
+      RegWriteDWordValue(HKLM64, RegKey, 'CreatedEtwTask', 1);
     end;
     RegWriteStringValue(HKLM64, RegKey, 'Version', '{#AppVersion}');
     RegWriteDWordValue(HKLM64, RegKey, 'InstalledLHM', BoolDW(CopiarLhm));
@@ -257,12 +264,16 @@ begin
   if CurUninstallStep = usUninstall then begin
     UninstLhm := LerFlag('InstalledLHM');
     UninstTarefa := LerFlag('CreatedTask');
+    UninstEtw := LerFlag('CreatedEtwTask');
     RodarOculto(Sys('taskkill.exe'), '/F /IM SysMonitor.exe');
     RodarOculto(Sys('taskkill.exe'), '/F /IM SysMonitor-Bandeja.exe');
+    RodarOculto(Sys('taskkill.exe'), '/F /IM SysMonitor-DiskIO.exe');
     if UninstLhm then
       RodarUtil(App, '-Acao PararLhm -LhmDir "' + App + '\LibreHardwareMonitor"');
     if UninstTarefa then
       RodarOculto(Sys('schtasks.exe'), '/delete /tn "' + LhmTask + '" /f');
+    if UninstEtw then
+      RodarOculto(Sys('schtasks.exe'), '/delete /tn "' + EtwTask + '" /f');
     RemoverConfig := SuppressibleMsgBox('Remover também as configurações do SysMonitor (%APPDATA%\SysMonitor)?',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
     if LerFlag('InstalledPawnIO') then

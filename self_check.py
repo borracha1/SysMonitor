@@ -21,16 +21,18 @@ def is_self_check(argv) -> bool:
     return SELF_CHECK_FLAG in argv
 
 
-def run_self_check(entry: str, modules: tuple[str, ...], uia: bool, out=print) -> int:
+def run_self_check(entry: str, modules: tuple[str, ...], uia: bool, out=print, check_tk: bool = True) -> int:
     try:
         sys.stdout.reconfigure(errors="replace")
     except Exception:
         pass
+    tcl = None
     try:
         for name in modules:
             importlib.import_module(name)
-        import tkinter
-        tcl = tkinter.Tcl().eval("info patchlevel")
+        if check_tk:
+            import tkinter
+            tcl = tkinter.Tcl().eval("info patchlevel")
         if uia:
             import comtypes.client
             comtypes.client.GetModule("UIAutomationCore.dll")
@@ -40,5 +42,6 @@ def run_self_check(entry: str, modules: tuple[str, ...], uia: bool, out=print) -
     out(f"SysMonitor {__version__} ({entry})")
     out(f"dados: {data_dir()}")
     out(f"congelado: {bool(getattr(sys, 'frozen', False))}")
-    out(f"tcl: {tcl}")
+    if tcl is not None:
+        out(f"tcl: {tcl}")
     return 0

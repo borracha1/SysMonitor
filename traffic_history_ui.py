@@ -6,10 +6,12 @@ survives the widget being rebuilt when Explorer restarts.
 import ctypes
 from ctypes import wintypes
 import tkinter as tk
+import tkinter.font as tkfont
 
-from traffic_history import (KIND_SERIES, ZOOM_STEP, build_chart, format_hover_details,
-                             hover_sample, hover_time_formatter, place_tooltip_box,
-                             selection_view, summarize, x_to_time, zoom_view)
+from traffic_history import (KIND_SERIES, MARGIN_BOTTOM, MARGIN_LEFT, MARGIN_RIGHT, MARGIN_TOP,
+                             PING_SERIES, ZOOM_STEP, build_chart, format_hover_details, hover_sample,
+                             hover_time_formatter, place_tooltip_box, selection_view, summarize,
+                             x_to_time, zoom_view)
 from ui_scale import clamp_details_scale, scaled_pt, scaled_px
 
 BG = '#15171a'
@@ -147,6 +149,7 @@ class HistoryWindow:
         self._hover_series = frozenset()
         self._after_id = None
         self._raise_id = None
+        self._axis_fonts = {}
 
     def _ui_scale(self):
         return clamp_details_scale(self.scale_fn())
@@ -212,6 +215,7 @@ class HistoryWindow:
         self._hover_pos = None
         self._hover_labels = {}
         self._hover_series = frozenset()
+        self._axis_fonts = {}
         self.view = None
         after_id, self._after_id = self._after_id, None
         raise_id, self._raise_id = self._raise_id, None
@@ -534,8 +538,40 @@ class HistoryWindow:
     def _place_legends(self, chart):
         x0, y0, _, y1 = chart.plot
         for key, frame in self._legend_frames.items():
-            y, anchor = (y1 + 24, 'nw') if key == 'loss' else (y0 - 4, 'sw')
+            y, anchor = (y1 + self._ui_px(24), 'nw') if key == 'loss' else (y0 - 4, 'sw')
             self.canvas.create_window(x0 - 4, y, window=frame, anchor=anchor)
+
+    def _axis_margins(self, points, series):
+        """Measure Y-axis and X-axis tick labels with the active font so no digit clips at any scale."""
+        if self.kind == 'traffic':
+            fields = [name for name in ('down', 'up') if name in series]
+            peak = max((getattr(p, f) for p in points for f in fields if getattr(p, f) is not None), default=0)
+            labels = (self.fmt_speed(0), self.fmt_speed(peak / 2), self.fmt_speed(peak)) if peak else (self.fmt_speed(0),)
+        else:
+            fields = [field for name, field in PING_SERIES if name in series]
+            peak = max((getattr(p, f) for p in points for f in fields if getattr(p, f) is not None), default=0)
+            labels = ('0 ms', f'{round(peak / 2)} ms', f'{peak} ms') if peak else ('0 ms',)
+        axis_pt = self._ui_pt(9)
+        max_w = 0
+        x_tick_half = 0
+        try:
+            font = self._axis_fonts.get(axis_pt)
+            if font is None:
+                font = tkfont.Font(root=self.window, family='Segoe UI', size=axis_pt)
+                self._axis_fonts[axis_pt] = font
+            widths = [w for text in labels if isinstance((w := font.measure(text)), (int, float))]
+            max_w = max(widths, default=0)
+            xw = font.measure('00:00')
+            if isinstance(xw, (int, float)):
+                x_tick_half = int(xw // 2)
+        except Exception:
+            max_w = 0
+            x_tick_half = 0
+        margin_left = max(MARGIN_LEFT, int(max_w) + 14)
+        margin_right = max(MARGIN_RIGHT, x_tick_half + 6)
+        margin_top = max(MARGIN_TOP, self._ui_px(MARGIN_TOP))
+        margin_bottom = max(MARGIN_BOTTOM[self.kind], self._ui_px(MARGIN_BOTTOM[self.kind]))
+        return margin_left, margin_top, margin_right, margin_bottom
 
     def _panel(self, chart, series):
         """(axis ticks, their formatter, message over the panel) of this kind."""
@@ -570,8 +606,11 @@ class HistoryWindow:
         self._update_legend_text(legend_labels)
         self._update_summary(points, start, end, series,
                              {name: text for name, text in self._series_labels(points).items() if text})
+        margin_left, margin_top, margin_right, margin_bottom = self._axis_margins(points, series)
         chart = self._chart = build_chart(points, canvas.winfo_width(), canvas.winfo_height(),
-                                          end, end - start, series, kind=self.kind)
+                                          end, end - start, series, kind=self.kind,
+                                          margin_left=margin_left, margin_top=margin_top,
+                                          margin_right=margin_right, margin_bottom=margin_bottom)
         if chart is None:
             return
         x0, y0, x1, y1 = chart.plot

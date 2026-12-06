@@ -5,7 +5,8 @@ import subprocess
 import threading
 import tkinter as tk
 
-from disk_monitor import (disk_summary, disk_view, fmt_rate, fmt_size,
+from disk_etw import launch_etw_helper
+from disk_monitor import (disk_summary, disk_view, filter_and_sort_disks, fmt_rate, fmt_size,
                           scan_largest_folders, validate_drive_letter)
 from traffic_history_ui import BG, FG, bring_window_to_front, centered_geometry, pointer_work_area
 from ui_scale import clamp_details_scale, scaled_pt, scaled_px
@@ -18,6 +19,8 @@ CARD_BORDER = '#2c3038'
 REC_BG = '#252328'
 BTN_BG = '#2b3038'
 BTN_ACTIVE = '#3a424d'
+FILTER_ACTIVE_BG = '#2a4a6b'
+ENTRY_BG = '#15181d'
 TROUGH = '#33373d'
 IDLE_BAR = '#5a6573'
 READ_ARROW = '#5fb0ff'
@@ -25,6 +28,16 @@ WRITE_ARROW = '#ff9d5f'
 DIM_FG = '#8a8f96'
 PROC_SLOTS = 5
 FOLDER_SLOTS = 6
+
+SPACE_FILTERS = ((None, 'Todos'), (50, '≥ 50%'), (75, '≥ 75%'), (80, '≥ 80%'), (90, '≥ 90%'))
+USAGE_FILTERS = ((None, 'Todos'), ('active', 'Ativos (>0%)'), (50, '≥ 50%'), (75, '≥ 75%'), (90, '≥ 90%'))
+SORT_OPTIONS = (
+    ('index', 'Disco', False),
+    ('letter', 'Letra', False),
+    ('name', 'Nome', False),
+    ('space', 'Espaço usado', True),
+    ('usage', '% de uso', True),
+)
 
 
 def _open_in_explorer(letter):
@@ -83,7 +96,8 @@ class DiskWindow:
 
     def __init__(self, master, monitor, prefs, open_volume=None, work_area=None,
                  top_processes=None, open_cleanup=None, open_storage=None, open_resmon=None,
-                 open_folder=None, scan_folders=None, scale_fn=None):
+                 open_folder=None, scan_folders=None, scale_fn=None,
+                 etw_client=None, etw_snapshot=None, enable_etw=None):
         self.master = master
         self.monitor = monitor
         self.prefs = prefs
@@ -95,6 +109,9 @@ class DiskWindow:
         self.scan_folders = scan_folders or scan_largest_folders
         self.work_area = work_area or pointer_work_area
         self.top_processes = top_processes
+        self.etw_client = etw_client
+        self.etw_snapshot = etw_snapshot
+        self.enable_etw = enable_etw or launch_etw_helper
         self.scale_fn = scale_fn or (lambda: 100)
         self._last_scale = 100
         self.window = None
@@ -112,6 +129,7 @@ class DiskWindow:
         self.proc_rows = []
         self._proc_empty = None
         self.resmon_btn = None
+        self.enable_etw_btn = None
         self._keys = None
         self._after_id = None
         self._raise_id = None
@@ -121,6 +139,20 @@ class DiskWindow:
         self._scan_poll_id = None
         self._folder_results = {}  # letter -> (entries, partial)
         self._folder_scanning = set()
+        self._filter_query = ''
+        self._min_space = None
+        self._min_usage = None
+        self._sort_by = 'index'
+        self._sort_desc = False
+        self._filter_bar = None
+        self._filter_labels = []
+        self._search_var = None
+        self.search_entry = None
+        self._search_clear_btn = None
+        self.space_filter_btn = None
+        self.usage_filter_btn = None
+        self.sort_buttons = {}
+        self.clear_filters_btn = None
 
     def _scale(self):
         return clamp_details_scale(self.scale_fn())
@@ -149,10 +181,27 @@ class DiskWindow:
             self._proc_sub_lbl.config(font=('Segoe UI', pt8))
         if self.resmon_btn is not None:
             self.resmon_btn.config(font=('Segoe UI', pt8))
+        if self.enable_etw_btn is not None:
+            self.enable_etw_btn.config(font=('Segoe UI', pt8))
         if self._proc_empty is not None:
             self._proc_empty.config(font=('Segoe UI', pt8))
+        for lbl in self._filter_labels:
+            lbl.config(font=('Segoe UI', pt8))
+        if self.search_entry is not None:
+            self.search_entry.config(font=('Segoe UI', pt8))
+        if self._search_clear_btn is not None:
+            self._search_clear_btn.config(font=('Segoe UI', pt8))
+        if self.space_filter_btn is not None:
+            self.space_filter_btn.config(font=('Segoe UI', pt8))
+        if self.usage_filter_btn is not None:
+            self.usage_filter_btn.config(font=('Segoe UI', pt8))
+        for btn in self.sort_buttons.values():
+            btn.config(font=('Segoe UI', pt8))
+        if self.clear_filters_btn is not None:
+            self.clear_filters_btn.config(font=('Segoe UI', pt8))
         for row in self.proc_rows:
             row['name'].config(font=('Segoe UI', pt9))
+            row['disks'].config(font=('Segoe UI', pt8, 'bold'))
             row['read_arrow'].config(font=('Segoe UI', pt8, 'bold'))
             row['read'].config(font=('Segoe UI', pt8))
             row['write_arrow'].config(font=('Segoe UI', pt8, 'bold'))
@@ -163,8 +212,11 @@ class DiskWindow:
         work = self.work_area() or (0, 0, self.master.winfo_screenwidth(), self.master.winfo_screenheight())
         work_w = max(480, work[2] - work[0])
         work_h = max(360, work[3] - work[1])
-        req_w = min(int(work_w * 0.92), max(self._px(580), self.body.winfo_reqwidth() + 44))
-        chrome_h = self._top_bar.winfo_reqheight() + self._proc_card.winfo_reqheight() + 34
+        filter_w = self._filter_bar.winfo_reqwidth() + 36 if self._filter_bar is not None else 0
+        req_w = min(int(work_w * 0.92), max(self._px(580), self.body.winfo_reqwidth() + 56,
+                                            self._proc_card.winfo_reqwidth() + 36, filter_w))
+        filter_h = self._filter_bar.winfo_reqheight() + 6 if self._filter_bar is not None else 0
+        chrome_h = self._top_bar.winfo_reqheight() + filter_h + self._proc_card.winfo_reqheight() + 34
         win_h = min(int(work_h * 0.84), max(280, self.body.winfo_reqheight() + chrome_h))
         self.window.geometry(f'{req_w}x{win_h}')
         self._sync_scroll()
@@ -203,7 +255,7 @@ class DiskWindow:
         window.title(self.title)
         window.configure(bg=BG)
         window.protocol('WM_DELETE_WINDOW', self.close)
-        window.bind('<Escape>', lambda event: self.close())
+        window.bind('<Escape>', self._on_escape)
         window.bind('<MouseWheel>', self._on_mousewheel)
 
         self._last_scale = self._scale()
@@ -219,6 +271,9 @@ class DiskWindow:
         self._hint_label = tk.Label(top_bar, text='Duplo clique ou "Abrir" para explorar', fg=DIM_FG, bg=BG,
                                     font=('Segoe UI', pt8))
         self._hint_label.pack(side='right')
+
+        # Filter & sort bar
+        self._build_filter_bar(window)
 
         # Scrollable middle region for disk cards
         scroll_host = tk.Frame(window, bg=BG)
@@ -242,15 +297,20 @@ class DiskWindow:
         self._keys = None
         if self.top_processes is not None:
             self.top_processes.set_active(self, True)
+        if self.etw_client is not None:
+            self.etw_client.set_active(self, True)
 
         self.refresh()
         window.update_idletasks()
         work = self.work_area() or (0, 0, self.master.winfo_screenwidth(), self.master.winfo_screenheight())
         work_w = max(480, work[2] - work[0])
         work_h = max(360, work[3] - work[1])
-        req_w = min(int(work_w * 0.92), max(self._px(580), self.body.winfo_reqwidth() + 44))
+        filter_w = self._filter_bar.winfo_reqwidth() + 36 if self._filter_bar is not None else 0
+        req_w = min(int(work_w * 0.92), max(self._px(580), self.body.winfo_reqwidth() + 56,
+                                            self._proc_card.winfo_reqwidth() + 36, filter_w))
         body_h = self.body.winfo_reqheight()
-        chrome_h = top_bar.winfo_reqheight() + self._proc_card.winfo_reqheight() + 34
+        filter_h = self._filter_bar.winfo_reqheight() + 6 if self._filter_bar is not None else 0
+        chrome_h = top_bar.winfo_reqheight() + filter_h + self._proc_card.winfo_reqheight() + 34
         max_h = int(work_h * 0.84)
         win_h = min(max_h, max(280, body_h + chrome_h))
         window.minsize(560, 280)
@@ -259,6 +319,157 @@ class DiskWindow:
         self._sync_scroll()
         bring_window_to_front(window)
         self._schedule_raise()
+
+    def _build_filter_bar(self, parent):
+        pt8 = self._pt(8)
+        outer = tk.Frame(parent, bg=BG)
+        outer.pack(fill='x', padx=14, pady=(2, 4))
+        self._filter_bar = outer
+        card = tk.Frame(outer, bg=CARD_BG, padx=10, pady=6,
+                        highlightthickness=1, highlightbackground=CARD_BORDER)
+        card.pack(fill='x')
+
+        self._filter_labels = []
+        row1 = tk.Frame(card, bg=CARD_BG)
+        row1.pack(fill='x')
+        lbl_search = tk.Label(row1, text='Nome/letra:', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt8))
+        lbl_search.pack(side='left', padx=(0, 5))
+        self._filter_labels.append(lbl_search)
+
+        self._search_var = tk.StringVar(master=parent, value=self._filter_query)
+        self._search_var.trace_add('write', self._on_search_change)
+        self.search_entry = tk.Entry(
+            row1, textvariable=self._search_var, width=18,
+            bg=ENTRY_BG, fg=FG, insertbackground=FG, relief='flat', bd=0,
+            highlightthickness=1, highlightbackground=CARD_BORDER, highlightcolor='#5fb0ff',
+            font=('Segoe UI', pt8),
+        )
+        self.search_entry.pack(side='left', fill='x', expand=True, ipady=2)
+        self._search_clear_btn = _action_button(row1, '✕', self._clear_search, font_pt=pt8)
+        self._search_clear_btn.pack(side='left', padx=(4, 10))
+
+        self.space_filter_btn = tk.Menubutton(
+            row1, text='', fg=FG, bg=BTN_BG, activebackground=BTN_ACTIVE, activeforeground=FG,
+            relief='flat', bd=0, padx=7, pady=1, font=('Segoe UI', pt8), cursor='hand2',
+        )
+        space_menu = tk.Menu(self.space_filter_btn, tearoff=0, bg=CARD_BG, fg=FG,
+                             activebackground=FILTER_ACTIVE_BG, activeforeground=FG)
+        for val, label in SPACE_FILTERS:
+            space_menu.add_command(label=label, command=lambda v=val: self.set_space_filter(v))
+        self.space_filter_btn.config(menu=space_menu)
+        self.space_filter_btn.pack(side='left', padx=(0, 6))
+
+        self.usage_filter_btn = tk.Menubutton(
+            row1, text='', fg=FG, bg=BTN_BG, activebackground=BTN_ACTIVE, activeforeground=FG,
+            relief='flat', bd=0, padx=7, pady=1, font=('Segoe UI', pt8), cursor='hand2',
+        )
+        usage_menu = tk.Menu(self.usage_filter_btn, tearoff=0, bg=CARD_BG, fg=FG,
+                             activebackground=FILTER_ACTIVE_BG, activeforeground=FG)
+        for val, label in USAGE_FILTERS:
+            usage_menu.add_command(label=label, command=lambda v=val: self.set_usage_filter(v))
+        self.usage_filter_btn.config(menu=usage_menu)
+        self.usage_filter_btn.pack(side='left')
+
+        row2 = tk.Frame(card, bg=CARD_BG)
+        row2.pack(fill='x', pady=(5, 0))
+        lbl_sort = tk.Label(row2, text='Ordenar:', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt8))
+        lbl_sort.pack(side='left', padx=(0, 6))
+        self._filter_labels.append(lbl_sort)
+        self.sort_buttons = {}
+        for key, label, _default_desc in SORT_OPTIONS:
+            btn = _action_button(row2, label, lambda k=key: self.set_sort(k), font_pt=pt8)
+            btn.pack(side='left', padx=(0, 5))
+            self.sort_buttons[key] = btn
+
+        self.clear_filters_btn = _action_button(row2, 'Limpar', self.clear_filters, font_pt=pt8)
+        self._update_filter_controls()
+
+    def _on_escape(self, event=None):
+        if (self.search_entry is not None and self.window is not None
+                and self.window.focus_get() is self.search_entry and self._filter_query):
+            self._clear_search()
+            return
+        self.close()
+
+    def _on_search_change(self, *_args):
+        if self._search_var is None:
+            return
+        self._filter_query = self._search_var.get()
+        self._update_filter_controls()
+        if self.window is not None:
+            self.refresh()
+
+    def _clear_search(self):
+        if self._search_var is not None:
+            self._search_var.set('')
+
+    def set_space_filter(self, value):
+        self._min_space = value
+        self._update_filter_controls()
+        if self.window is not None:
+            self.refresh()
+
+    def set_usage_filter(self, value):
+        self._min_usage = value
+        self._update_filter_controls()
+        if self.window is not None:
+            self.refresh()
+
+    def set_sort(self, key):
+        defaults = {k: d for k, _lbl, d in SORT_OPTIONS}
+        if key not in defaults:
+            return
+        if self._sort_by == key:
+            self._sort_desc = not self._sort_desc
+        else:
+            self._sort_by = key
+            self._sort_desc = defaults[key]
+        self._update_filter_controls()
+        if self.window is not None:
+            self.refresh()
+
+    def clear_filters(self):
+        self._min_space = None
+        self._min_usage = None
+        self._sort_by = 'index'
+        self._sort_desc = False
+        self._filter_query = ''
+        if self._search_var is not None:
+            self._search_var.set('')
+        self._update_filter_controls()
+        if self.window is not None:
+            self.refresh()
+
+    def _has_active_filters(self):
+        return bool(self._filter_query.strip() or self._min_space is not None
+                    or self._min_usage is not None or self._sort_by != 'index' or self._sort_desc)
+
+    def _update_filter_controls(self):
+        if self.space_filter_btn is not None:
+            s_lbl = dict(SPACE_FILTERS).get(self._min_space, 'Todos')
+            self.space_filter_btn.config(
+                text=f'Espaço: {s_lbl} ▾',
+                bg=FILTER_ACTIVE_BG if self._min_space is not None else BTN_BG,
+            )
+        if self.usage_filter_btn is not None:
+            u_lbl = dict(USAGE_FILTERS).get(self._min_usage, 'Todos')
+            self.usage_filter_btn.config(
+                text=f'Uso: {u_lbl} ▾',
+                bg=FILTER_ACTIVE_BG if self._min_usage is not None else BTN_BG,
+            )
+        for key, label, _default_desc in SORT_OPTIONS:
+            btn = self.sort_buttons.get(key)
+            if btn is None:
+                continue
+            active = self._sort_by == key
+            arrow = (' ↓' if self._sort_desc else ' ↑') if active else ''
+            btn.config(text=label + arrow, bg=FILTER_ACTIVE_BG if active else BTN_BG)
+        if self.clear_filters_btn is not None:
+            if self._has_active_filters():
+                if not self.clear_filters_btn.winfo_manager():
+                    self.clear_filters_btn.pack(side='right')
+            elif self.clear_filters_btn.winfo_manager():
+                self.clear_filters_btn.pack_forget()
 
     def _build_processes_card(self, parent):
         pt8, pt9 = self._pt(8), self._pt(9)
@@ -279,6 +490,7 @@ class DiskWindow:
         self._proc_sub_lbl.pack(side='left', padx=(6, 0))
         self.resmon_btn = _action_button(hdr, 'Monitor de Recursos', self.open_resmon, font_pt=pt8)
         self.resmon_btn.pack(side='right')
+        self.enable_etw_btn = _action_button(hdr, 'Ativar por disco', self._on_enable_etw, font_pt=pt8)
 
         tk.Frame(card, bg=CARD_BORDER, height=1).pack(fill='x', pady=(6, 4))
 
@@ -291,22 +503,38 @@ class DiskWindow:
         self.proc_rows = []
         for _ in range(PROC_SLOTS):
             row = tk.Frame(list_host, bg=CARD_BG)
-            name = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), anchor='w', width=26)
+            name = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), anchor='w', width=24)
             name.pack(side='left', fill='x', expand=True)
+            disks_lbl = tk.Label(row, text='', fg='#9fb4cc', bg=CARD_BG, font=('Segoe UI', pt8, 'bold'),
+                                 width=9, anchor='w')
+            disks_lbl.pack(side='left', padx=(6, 4))
             ra = tk.Label(row, text='↓', fg=READ_ARROW, bg=CARD_BG, font=('Segoe UI', pt8, 'bold'))
-            ra.pack(side='left', padx=(8, 2))
+            ra.pack(side='left', padx=(6, 2))
             read_lbl = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt8), width=10, anchor='w')
             read_lbl.pack(side='left')
             wa = tk.Label(row, text='↑', fg=WRITE_ARROW, bg=CARD_BG, font=('Segoe UI', pt8, 'bold'))
-            wa.pack(side='left', padx=(8, 2))
+            wa.pack(side='left', padx=(6, 2))
             write_lbl = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt8), width=10, anchor='w')
             write_lbl.pack(side='left')
-            self.proc_rows.append({'frame': row, 'name': name, 'read_arrow': ra, 'read': read_lbl,
+            self.proc_rows.append({'frame': row, 'name': name, 'disks': disks_lbl,
+                                   'read_arrow': ra, 'read': read_lbl,
                                    'write_arrow': wa, 'write': write_lbl})
+
+    def _on_enable_etw(self):
+        try:
+            self.enable_etw()
+        except Exception:
+            pass
 
     def _on_canvas_resize(self, event):
         if self._canvas is not None and self._canvas_win is not None:
             self._canvas.itemconfigure(self._canvas_win, width=event.width)
+            wrap = max(200, event.width - 36)
+            for block in self.blocks:
+                try:
+                    block['users'].config(wraplength=wrap)
+                except tk.TclError:
+                    pass
             self._sync_scroll()
 
     def _sync_scroll(self, event=None):
@@ -340,13 +568,22 @@ class DiskWindow:
                 self.top_processes.set_active(self, False)
             except Exception:
                 pass
+        if self.etw_client is not None:
+            try:
+                self.etw_client.set_active(self, False)
+            except Exception:
+                pass
         window, self.window = self.window, None
         after_id, self._after_id = self._after_id, None
         raise_id, self._raise_id = self._raise_id, None
         poll_id, self._scan_poll_id = self._scan_poll_id, None
         self.blocks, self._keys, self.body, self.empty = [], None, None, None
-        self.proc_rows, self._proc_empty, self.resmon_btn = [], None, None
+        self.proc_rows, self._proc_empty, self.resmon_btn, self.enable_etw_btn = [], None, None, None
         self.summary_label, self._canvas, self._canvas_win, self._scrollbar = None, None, None, None
+        self._filter_bar, self._filter_labels, self._search_var = None, [], None
+        self.search_entry, self._search_clear_btn = None, None
+        self.space_filter_btn, self.usage_filter_btn = None, None
+        self.sort_buttons, self.clear_filters_btn = {}, None
         self._scroll_shown = False
         self._folder_results.clear()
         if window is None:
@@ -374,24 +611,94 @@ class DiskWindow:
         if self._scale() != self._last_scale:
             self.apply_scale()
             return
-        view = disk_view(self.monitor.snapshot(), prefs, FG)
+        all_view = disk_view(self.monitor.snapshot(), prefs, FG)
+        view = filter_and_sort_disks(
+            all_view,
+            query=self._filter_query,
+            min_space=self._min_space,
+            min_usage=self._min_usage,
+            sort_by=self._sort_by,
+            descending=self._sort_desc,
+        )
+        etw_data = self._read_etw()
+        letter_map = {str(disk['key'][0]): ', '.join(f'{l}:' for l in disk['key'][1]) for disk in all_view}
         if self.summary_label is not None:
-            summary_text, summary_color = disk_summary(view, prefs['colors'], DIM_FG)
+            summary_text, summary_color = disk_summary(all_view, prefs['colors'], DIM_FG)
+            if all_view and len(view) != len(all_view):
+                summary_text = f'{summary_text} · {len(view)} de {len(all_view)} visíveis'
             self.summary_label.config(text=summary_text, fg=summary_color)
+        empty_msg = ('Nenhum disco corresponde aos filtros ativos'
+                     if all_view and not view else 'Nenhum disco encontrado')
         keys = [disk['key'] for disk in view]
         if keys != self._keys:
-            self._rebuild(view)
+            self._rebuild(view, empty_msg=empty_msg)
             self._keys = keys
+        elif not view and self.empty is not None:
+            self.empty.config(text=empty_msg)
+        by_disk = (etw_data or {}).get('by_disk') or {}
         for block, disk in zip(self.blocks, view):
-            self._fill(block, disk)
+            self._fill(block, disk, by_disk.get(str(disk['key'][0]), ()))
         self._drain_scan_results()
-        self._fill_processes()
+        self._fill_processes(etw_data, letter_map)
         self._sync_scroll()
         self._after_id = self.window.after(REFRESH_MS, self.refresh)
 
-    def _fill_processes(self):
+    def _read_etw(self):
+        if self.etw_snapshot is not None:
+            try:
+                data = self.etw_snapshot()
+                if isinstance(data, dict) and data.get('ok'):
+                    return data
+            except Exception:
+                return None
+            return None
+        if self.etw_client is not None:
+            return self.etw_client.snapshot()
+        return None
+
+    @staticmethod
+    def _format_disk_letters(disk_indices, letter_map):
+        parts = []
+        for idx in disk_indices or ():
+            label = letter_map.get(str(idx)) or f'D{idx}'
+            if label not in parts:
+                parts.append(label)
+        return ', '.join(parts) if parts else '--'
+
+    def _fill_processes(self, etw_data=None, letter_map=None):
         if self._proc_empty is None:
             return
+        letter_map = letter_map or {}
+        if etw_data is not None:
+            if self._proc_sub_lbl is not None:
+                self._proc_sub_lbl.config(text='(por disco · ETW)', fg='#7ec699')
+            if self.enable_etw_btn is not None and self.enable_etw_btn.winfo_manager():
+                self.enable_etw_btn.pack_forget()
+            entries = etw_data.get('top') or []
+            if not entries:
+                self._proc_empty.config(text='Sem atividade relevante de disco no momento')
+                self._proc_empty.pack(fill='x')
+                for row in self.proc_rows:
+                    row['frame'].pack_forget()
+                return
+            self._proc_empty.pack_forget()
+            for idx, row in enumerate(self.proc_rows):
+                if idx < len(entries):
+                    entry = entries[idx]
+                    row['name'].config(text=entry['name'])
+                    row['disks'].config(text=self._format_disk_letters(entry.get('disks'), letter_map))
+                    row['read'].config(text=fmt_rate(entry['read']))
+                    row['write'].config(text=fmt_rate(entry['write']))
+                    row['frame'].pack(fill='x', pady=(0 if idx == 0 else 2, 0))
+                else:
+                    row['frame'].pack_forget()
+            return
+
+        if self._proc_sub_lbl is not None:
+            self._proc_sub_lbl.config(text='(E/S global aprox.)', fg=DIM_FG)
+        if (self.enable_etw_btn is not None and (self.etw_client is not None or self.etw_snapshot is not None)
+                and not self.enable_etw_btn.winfo_manager()):
+            self.enable_etw_btn.pack(side='right', padx=(0, 6))
         if self.top_processes is None:
             self._proc_empty.config(text='Coleta de processos indisponível')
             self._proc_empty.pack(fill='x')
@@ -417,6 +724,7 @@ class DiskWindow:
             if idx < len(entries):
                 entry = entries[idx]
                 row['name'].config(text=entry.name)
+                row['disks'].config(text='')
                 row['read'].config(text=fmt_rate(entry.read))
                 row['write'].config(text=fmt_rate(entry.write))
                 row['frame'].pack(fill='x', pady=(0 if idx == 0 else 2, 0))
@@ -520,13 +828,13 @@ class DiskWindow:
                 item['frame'].pack_forget()
         frame.pack(fill='x', pady=(4, 0))
 
-    def _rebuild(self, view):
+    def _rebuild(self, view, empty_msg='Nenhum disco encontrado'):
         for child in self.body.winfo_children():
             if child is not self.empty:
                 child.destroy()
         self.blocks = []
         if not view:
-            self.empty.config(text='Nenhum disco encontrado')
+            self.empty.config(text=empty_msg)
             self.empty.pack(anchor='w')
             return
         self.empty.pack_forget()
@@ -540,10 +848,11 @@ class DiskWindow:
 
             header = tk.Frame(card, bg=CARD_BG)
             header.pack(fill='x')
+            # Pack temp before title so narrowing the window can never clip the temperature.
+            temp = tk.Label(header, text='', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9, 'bold'), anchor='e')
+            temp.pack(side='right', padx=(8, 0))
             title = tk.Label(header, fg=FG, bg=CARD_BG, font=('Segoe UI', pt10, 'bold'), anchor='w')
             title.pack(side='left', fill='x', expand=True)
-            temp = tk.Label(header, text='', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9, 'bold'), anchor='e')
-            temp.pack(side='right')
 
             metrics = tk.Frame(card, bg=CARD_BG)
             metrics.pack(fill='x', pady=(6, 0))
@@ -565,6 +874,12 @@ class DiskWindow:
             tk.Label(metrics, text='Escrita', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9)).pack(side='left', padx=(2, 5))
             write_rate = tk.Label(metrics, fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), width=10, anchor='w')
             write_rate.pack(side='left')
+
+            users_host = tk.Frame(card, bg=CARD_BG)
+            users_host.pack(fill='x')
+            users_lbl = tk.Label(users_host, text='', fg=DIM_FG, bg=CARD_BG,
+                                 font=('Segoe UI', pt8), anchor='w', justify='left',
+                                 wraplength=self._px(520))
 
             tk.Frame(card, bg=CARD_BORDER, height=1).pack(fill='x', pady=(8, 6))
 
@@ -655,10 +970,12 @@ class DiskWindow:
                 'act_h': act_h,
                 'read_rate': read_rate,
                 'write_rate': write_rate,
+                'users': users_lbl,
+                'pt8': pt8,
                 'volumes': rows,
             })
 
-    def _fill(self, block, disk):
+    def _fill(self, block, disk, disk_users=()):
         block['title'].config(text=disk['title'])
         block['temp'].config(text=disk['temp_text'], fg=disk['temp_color'])
         block['activity'].config(text=disk['activity'], fg=disk['activity_color'])
@@ -671,6 +988,20 @@ class DiskWindow:
                 act_bar.create_rectangle(0, 0, fill_w, block['act_h'], fill=bar_color, width=0)
         block['read_rate'].config(text=disk['read_rate'])
         block['write_rate'].config(text=disk['write_rate'])
+        users_lbl = block['users']
+        if disk_users:
+            parts = [f"{u['name']} ({fmt_rate(u['total'])})" for u in disk_users[:2]]
+            busy = disk['activity_color'] != FG
+            prefix = '⚠ Usando este disco: ' if busy else 'Usado por: '
+            users_lbl.config(
+                text=prefix + ' · '.join(parts),
+                fg=disk['activity_color'] if busy else DIM_FG,
+                font=('Segoe UI', block['pt8'], 'bold') if busy else ('Segoe UI', block['pt8']),
+            )
+            if not users_lbl.winfo_manager():
+                users_lbl.pack(fill='x', pady=(4, 0))
+        elif users_lbl.winfo_manager():
+            users_lbl.pack_forget()
         for row, volume in zip(block['volumes'], disk['volumes']):
             row['name'].config(text=volume['name'])
             row['percent'].config(text=volume['percent_text'],

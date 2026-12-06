@@ -18,7 +18,7 @@ Volume = namedtuple('Volume', 'letter label total used free')  # bytes, or None 
 Disk = namedtuple('Disk', 'index model active read write volumes temp', defaults=(None,))  # active 0-100|None, B/s|None, temp °C|None
 DISK_TEMP_WARNING = 50.0
 DISK_TEMP_HIGH = 60.0
-_LHM_DISK_SENSOR = re.compile(r'^/(?:nvme|hdd)/(\d+)/')
+_LHM_DISK_SENSOR = re.compile(r'^/(?:nvme|hdd|ssd)/(\d+)/')
 _LHM_DISK_TEMP_EXCLUDE = ('warning', 'critical', 'limit')
 
 _INSTANCE = re.compile(r'^(\d+)((?:\s+[A-Za-z]:)*)\s*$')
@@ -73,15 +73,12 @@ def parse_lhm_disk_temps(tree):
 
     def visit(node):
         children = node.get('Children') or ()
-        # Look for direct hardware nodes whose descendants carry /nvme/<N>/ or /hdd/<N>/ sensors.
-        # Only inspect nodes that are not the root/computer container (hardware nodes have a model
-        # name and no nested hardware nodes with disk sensors of different indices).
+        # A drive hardware node has sensor-category children (Temperatures, Load, ...) whose
+        # direct children carry /nvme/<N>/, /hdd/<N>/ or /ssd/<N>/ SensorIds.
         direct_ids = set()
         sensors = []
         for child in children:
-            if not child.get('Children'):
-                continue
-            for sensor in _collect_sensors(child):
+            for sensor in child.get('Children') or ():
                 match = _LHM_DISK_SENSOR.match(sensor.get('SensorId', ''))
                 if match:
                     direct_ids.add(int(match.group(1)))
@@ -141,7 +138,7 @@ def match_disk_temp(index, model, lhm_temps):
     return (lhm_temps.get('by_index') or {}).get(index)
 
 
-def read_lhm_disk_temps(url='http://127.0.0.1:8085/data.json', timeout=0.5):
+def read_lhm_disk_temps(url='http://127.0.0.1:8085/data.json', timeout=2.0):
     """Fetch disk temperatures from the local LHM web server; returns None on any failure."""
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -255,9 +252,11 @@ def disk_view(snapshot, prefs, normal):
                 'space': f'{fmt_size(volume.used)} / {fmt_size(volume.total)}',
                 'free': f'{fmt_size(volume.free)} livre'})
         activity_fraction = None if disk.active is None else max(0.0, min(1.0, disk.active / 100.0))
+        letters = ', '.join(f'{volume.letter}:' for volume in disk.volumes)
+        prefix = f'Disco {disk.index} ({letters})' if letters else f'Disco {disk.index}'
         view.append({
             'key': (disk.index, tuple(volume.letter for volume in disk.volumes)),
-            'title': f'Disco {disk.index}' + (f' · {disk.model}' if disk.model else ''),
+            'title': prefix + (f' · {disk.model}' if disk.model else ''),
             'temp_text': '' if disk.temp is None else f'{disk.temp:.0f}°C',
             'temp_color': disk_temp_color(disk.temp, normal, colors),
             'activity': '--' if disk.active is None else f'{disk.active:.0f}%',
@@ -267,6 +266,79 @@ def disk_view(snapshot, prefs, normal):
             'write_rate': fmt_rate(disk.write),
             'volumes': volumes})
     return view
+
+
+def _disk_max_space_pct(item):
+    pcts = [v['fraction'] * 100.0 for v in item.get('volumes') or () if v.get('fraction') is not None]
+    return max(pcts) if pcts else None
+
+
+def _disk_usage_pct(item):
+    frac = item.get('activity_fraction')
+    return None if frac is None else frac * 100.0
+
+
+def _disk_sort_letter(item):
+    vols = item.get('volumes') or ()
+    letters = sorted((v.get('letter') or '').upper() for v in vols if v.get('letter'))
+    return letters[0] if letters else ''
+
+
+def _disk_sort_name(item):
+    title = item.get('title') or ''
+    if ' · ' in title:
+        return title.split(' · ', 1)[1].strip().lower()
+    vols = item.get('volumes') or ()
+    if vols:
+        return (vols[0].get('name') or vols[0].get('letter') or title).strip().lower()
+    return title.strip().lower()
+
+
+def filter_and_sort_disks(view, query='', min_space=None, min_usage=None, sort_by='index', descending=False):
+    """Filter disk_view items by text/space%/usage% and sort by index, name, space or usage."""
+    items = list(view or ())
+    q = (query or '').strip().lower()
+    if q:
+        filtered = []
+        for item in items:
+            haystack = [item.get('title', '').lower()]
+            for vol in item.get('volumes') or ():
+                haystack.append((vol.get('name') or '').lower())
+                letter = (vol.get('letter') or '').lower()
+                if letter:
+                    haystack.append(f'{letter}:')
+            if any(q in text for text in haystack):
+                filtered.append(item)
+        items = filtered
+
+    if min_space is not None:
+        threshold = float(min_space)
+        items = [d for d in items if (pct := _disk_max_space_pct(d)) is not None and pct >= threshold]
+
+    if min_usage is not None:
+        if min_usage == 'active':
+            items = [d for d in items if (pct := _disk_usage_pct(d)) is not None and pct > 0.0]
+        else:
+            threshold = float(min_usage)
+            items = [d for d in items if (pct := _disk_usage_pct(d)) is not None and pct >= threshold]
+
+    if sort_by == 'letter':
+        known = [d for d in items if _disk_sort_letter(d)]
+        unknown = [d for d in items if not _disk_sort_letter(d)]
+        known.sort(key=lambda d: (_disk_sort_letter(d), d['key'][0]), reverse=bool(descending))
+        return known + unknown
+    if sort_by == 'name':
+        items.sort(key=lambda d: (_disk_sort_name(d), d['key'][0]), reverse=bool(descending))
+        return items
+    if sort_by in ('space', 'usage'):
+        metric = _disk_max_space_pct if sort_by == 'space' else _disk_usage_pct
+        known = [d for d in items if metric(d) is not None]
+        unknown = [d for d in items if metric(d) is None]
+        known.sort(key=lambda d: (-metric(d), d['key'][0]) if descending else (metric(d), d['key'][0]))
+        return known + unknown
+
+    items.sort(key=lambda d: d['key'][0], reverse=bool(descending))
+    return items
 
 
 def disk_summary(view, colors, normal):
@@ -618,16 +690,19 @@ class DiskSource:
     """Counters every read; space every `space_every` reads; models when the disk set changes."""
 
     def __init__(self, counters=None, fallback=None, volumes=fixed_volumes, model=read_model, space_every=5,
-                 log=lambda message: None, temps=None):
+                 log=lambda message: None, temps=None, temp_fail_limit=6):
         self._counters = counters
         self._fallback = fallback
         self._volumes_fn, self._model_fn = volumes, model
         self._temps_fn = temps if temps is not None else (read_lhm_disk_temps if counters is None else (lambda: None))
         self.space_every = space_every
+        self.temp_fail_limit = max(1, int(temp_fail_limit))
         self.log = log
         self._volumes, self._reads = {}, 0
         self._models, self._instances = {}, None
         self._temps = None
+        self._temp_failures = 0
+        self._temp_failing = False
 
     def _counter_values(self):
         if self._counters is None:
@@ -645,10 +720,34 @@ class DiskSource:
             self._counters = self._fallback = self._fallback or PsutilCounters()
             return self._counters.read(tuple(self._volumes))
 
+    @staticmethod
+    def _has_temps(data):
+        if not isinstance(data, dict) or not data:
+            return False
+        if 'by_model' in data or 'by_index' in data:
+            return bool(data.get('by_model') or data.get('by_index'))
+        return True
+
+    def _refresh_temps(self):
+        fresh = self._temps_fn()
+        if self._has_temps(fresh):
+            self._temps = fresh
+            self._temp_failures = 0
+            if self._temp_failing:
+                self._temp_failing = False
+                self.log('disks: lhm temps recovered')
+            return
+        self._temp_failures += 1
+        if not self._temp_failing and self._temps is not None:
+            self._temp_failing = True
+            self.log('disks: lhm temps unavailable; keeping last reading briefly')
+        if self._temp_failures >= self.temp_fail_limit:
+            self._temps = None
+
     def read(self):
         if self._reads % self.space_every == 0:
             self._volumes = self._volumes_fn()
-            self._temps = self._temps_fn()
+            self._refresh_temps()
         self._reads += 1
         counters = self._counter_values()
         instances = frozenset(counters)
