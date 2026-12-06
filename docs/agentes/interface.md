@@ -1,4 +1,4 @@
-Atualizado em 2026-12-06 (1.5.1 na branch `versao-1.5.1`: eixo Y dinâmico, processos por disco ETW, letras no topo e filtro/ordenação em Discos)
+Atualizado em 2026-12-06 (1.5.1 publicada: eixo Y dinâmico, processos por disco ETW, letras no topo e filtro/ordenação em Discos)
 
 # Interface e ciclo de vida
 ## Widget (`sys_monitor.py`)
@@ -118,7 +118,7 @@ Atualizado em 2026-12-06 (1.5.1 na branch `versao-1.5.1`: eixo Y dinâmico, proc
 - **Tela `SysMonitor · Discos` (`disk_monitor.py`, `disk_ui.py`, `top_processes.py`):** faixa de resumo de saúde no topo, área central rolável automaticamente (`Canvas` + `Scrollbar` + `<MouseWheel>`) com temperatura LHM no cabeçalho de cada disco (laranja ≥ 50 °C, vermelho ≥ 60 °C), `%` ao lado da barra de espaço, botão `Abrir`, banner de recomendação para volumes em Warning/High com `Limpeza de disco` (`cleanmgr /d <letra>`), `Maiores pastas` (varredura em thread daemon sem tocar Tk, drenada via lock na thread Tk, abertura da pasta no Explorer) e `Armazenamento` no `C:`. Cartão fixo no rodapé com os top 5 processos em E/S global aprox. (`↓ Leitura` e `↑ Escrita`) e botão `Monitor de Recursos` (`resmon.exe`), ativando `TopProcessesMonitor` só com a janela aberta. Toast único `DiskSpaceNotifier` ao cruzar o limite High com histerese de 3% (`[disk] notify_low_space=true`).
 - **Tamanho do texto e ícones (`ui_scale.py`, `ui_scale_ui.py`, `sys_monitor.py`, `taskbar_session.py`, `disk_ui.py`, `traffic_history_ui.py`):** item `Tamanho do texto e ícones…` no menu (todos os modos) abre editor único na raiz oculta com steppers `−`/`+` e aplicação ao vivo (sem reiniciar) para `font_size` (`6–14 pt`), `icon_size` (`6–18 pt`, com vínculo opcional ao texto, centralização vertical sem corte na barra e encolhimento proporcional quando falta espaço) e `details_scale` (`80–160%` nas janelas Discos, Tráfego e Latência); `Cancelar` restaura o estado anterior e `Salvar` persiste atomicamente em `[window]`.
 
-## Melhorias 1.5.1 (branch `versao-1.5.1`)
+## Melhorias 1.5.1 (publicada)
 - **Gráfico de Tráfego/Latência (`traffic_history.py`, `traffic_history_ui.py`):** margens dinâmicas calculadas com a fonte real do eixo Y/X (`_axis_margins`), evitando corte em rótulos largos (`159.4 Mbps`, `1250 ms`) e em escalas altas de UI.
 - **Tela `SysMonitor · Discos` (`disk_monitor.py`, `disk_etw.py`, `disk_etw_main.py`, `disk_ui.py`):**
   - Cabeçalho de cada disco traz as letras dos volumes junto ao número (`Disco 0 (J:) · SSD 1TB`) e empacota a temperatura antes do título para nunca ser espremida; leitura LHM cobre `/ssd/` além de `/nvme/` e `/hdd/` com timeout de 2 s e retenção temporária da última leitura válida em falhas transitórias.
