@@ -102,6 +102,8 @@ class TaskbarSession:
                         variable = getattr(window, '_notify_' + family + '_var', None)
                         if variable is not None:
                             variable.set(getattr(self.ping_monitor, 'notify_' + family))
+                if hasattr(window, 'apply_text_sizes'):
+                    window.apply_text_sizes()
                 window._update_labels()
                 if hasattr(window, '_refresh_taskbar_layout'):
                     window._refresh_taskbar_layout()

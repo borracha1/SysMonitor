@@ -8,6 +8,7 @@ import tkinter as tk
 from disk_monitor import (disk_summary, disk_view, fmt_rate, fmt_size,
                           scan_largest_folders, validate_drive_letter)
 from traffic_history_ui import BG, FG, bring_window_to_front, centered_geometry, pointer_work_area
+from ui_scale import clamp_details_scale, scaled_pt, scaled_px
 
 REFRESH_MS = 1000
 BAR_WIDTH, BAR_HEIGHT = 140, 10
@@ -69,11 +70,11 @@ def _open_resmon():
         pass
 
 
-def _action_button(parent, text, command):
+def _action_button(parent, text, command, font_pt=8):
     return tk.Button(
         parent, text=text, command=command,
         fg=FG, bg=BTN_BG, activebackground=BTN_ACTIVE, activeforeground=FG,
-        relief='flat', bd=0, padx=7, pady=1, font=('Segoe UI', 8), cursor='hand2',
+        relief='flat', bd=0, padx=7, pady=1, font=('Segoe UI', font_pt), cursor='hand2',
     )
 
 
@@ -82,7 +83,7 @@ class DiskWindow:
 
     def __init__(self, master, monitor, prefs, open_volume=None, work_area=None,
                  top_processes=None, open_cleanup=None, open_storage=None, open_resmon=None,
-                 open_folder=None, scan_folders=None):
+                 open_folder=None, scan_folders=None, scale_fn=None):
         self.master = master
         self.monitor = monitor
         self.prefs = prefs
@@ -94,8 +95,13 @@ class DiskWindow:
         self.scan_folders = scan_folders or scan_largest_folders
         self.work_area = work_area or pointer_work_area
         self.top_processes = top_processes
+        self.scale_fn = scale_fn or (lambda: 100)
+        self._last_scale = 100
         self.window = None
         self.summary_label = None
+        self._hint_label = None
+        self._proc_title_lbl = None
+        self._proc_sub_lbl = None
         self._canvas = None
         self._canvas_win = None
         self._scrollbar = None
@@ -115,6 +121,53 @@ class DiskWindow:
         self._scan_poll_id = None
         self._folder_results = {}  # letter -> (entries, partial)
         self._folder_scanning = set()
+
+    def _scale(self):
+        return clamp_details_scale(self.scale_fn())
+
+    def _pt(self, base):
+        return scaled_pt(base, self._scale())
+
+    def _px(self, base):
+        return scaled_px(base, self._scale())
+
+    def apply_scale(self):
+        if self.window is None or not self.window.winfo_exists():
+            return
+        scale = self._scale()
+        self._last_scale = scale
+        pt8, pt9, pt10 = scaled_pt(8, scale), scaled_pt(9, scale), scaled_pt(10, scale)
+        if self.summary_label is not None:
+            self.summary_label.config(font=('Segoe UI', pt9, 'bold'))
+        if self._hint_label is not None:
+            self._hint_label.config(font=('Segoe UI', pt8))
+        if self.empty is not None:
+            self.empty.config(font=('Segoe UI', pt10))
+        if self._proc_title_lbl is not None:
+            self._proc_title_lbl.config(font=('Segoe UI', pt9, 'bold'))
+        if self._proc_sub_lbl is not None:
+            self._proc_sub_lbl.config(font=('Segoe UI', pt8))
+        if self.resmon_btn is not None:
+            self.resmon_btn.config(font=('Segoe UI', pt8))
+        if self._proc_empty is not None:
+            self._proc_empty.config(font=('Segoe UI', pt8))
+        for row in self.proc_rows:
+            row['name'].config(font=('Segoe UI', pt9))
+            row['read_arrow'].config(font=('Segoe UI', pt8, 'bold'))
+            row['read'].config(font=('Segoe UI', pt8))
+            row['write_arrow'].config(font=('Segoe UI', pt8, 'bold'))
+            row['write'].config(font=('Segoe UI', pt8))
+        self._keys = None
+        self.refresh()
+        self.window.update_idletasks()
+        work = self.work_area() or (0, 0, self.master.winfo_screenwidth(), self.master.winfo_screenheight())
+        work_w = max(480, work[2] - work[0])
+        work_h = max(360, work[3] - work[1])
+        req_w = min(int(work_w * 0.92), max(self._px(580), self.body.winfo_reqwidth() + 44))
+        chrome_h = self._top_bar.winfo_reqheight() + self._proc_card.winfo_reqheight() + 34
+        win_h = min(int(work_h * 0.84), max(280, self.body.winfo_reqheight() + chrome_h))
+        self.window.geometry(f'{req_w}x{win_h}')
+        self._sync_scroll()
 
     def _schedule_raise(self):
         if self.window is None:
@@ -153,14 +206,19 @@ class DiskWindow:
         window.bind('<Escape>', lambda event: self.close())
         window.bind('<MouseWheel>', self._on_mousewheel)
 
+        self._last_scale = self._scale()
+        pt8, pt9, pt10 = self._pt(8), self._pt(9), self._pt(10)
+
         # Top summary bar (always visible)
         top_bar = tk.Frame(window, bg=BG)
         top_bar.pack(fill='x', padx=14, pady=(10, 4))
+        self._top_bar = top_bar
         self.summary_label = tk.Label(top_bar, text='', fg=DIM_FG, bg=BG,
-                                      font=('Segoe UI', 9, 'bold'), anchor='w')
+                                      font=('Segoe UI', pt9, 'bold'), anchor='w')
         self.summary_label.pack(side='left', fill='x', expand=True)
-        tk.Label(top_bar, text='Duplo clique ou "Abrir" para explorar', fg=DIM_FG, bg=BG,
-                 font=('Segoe UI', 8)).pack(side='right')
+        self._hint_label = tk.Label(top_bar, text='Duplo clique ou "Abrir" para explorar', fg=DIM_FG, bg=BG,
+                                    font=('Segoe UI', pt8))
+        self._hint_label.pack(side='right')
 
         # Scrollable middle region for disk cards
         scroll_host = tk.Frame(window, bg=BG)
@@ -176,7 +234,7 @@ class DiskWindow:
         self.body.bind('<Configure>', self._sync_scroll)
         self._canvas.bind('<Configure>', self._on_canvas_resize)
 
-        self.empty = tk.Label(self.body, text='', fg=DIM_FG, bg=BG, font=('Segoe UI', 10))
+        self.empty = tk.Label(self.body, text='', fg=DIM_FG, bg=BG, font=('Segoe UI', pt10))
 
         # Fixed bottom card: top programs using disk (global approx. I/O)
         self._build_processes_card(window)
@@ -188,8 +246,9 @@ class DiskWindow:
         self.refresh()
         window.update_idletasks()
         work = self.work_area() or (0, 0, self.master.winfo_screenwidth(), self.master.winfo_screenheight())
+        work_w = max(480, work[2] - work[0])
         work_h = max(360, work[3] - work[1])
-        req_w = max(580, self.body.winfo_reqwidth() + 44)
+        req_w = min(int(work_w * 0.92), max(self._px(580), self.body.winfo_reqwidth() + 44))
         body_h = self.body.winfo_reqheight()
         chrome_h = top_bar.winfo_reqheight() + self._proc_card.winfo_reqheight() + 34
         max_h = int(work_h * 0.84)
@@ -202,6 +261,7 @@ class DiskWindow:
         self._schedule_raise()
 
     def _build_processes_card(self, parent):
+        pt8, pt9 = self._pt(8), self._pt(9)
         outer = tk.Frame(parent, bg=BG)
         outer.pack(fill='x', padx=14, pady=(4, 10))
         self._proc_card = outer
@@ -211,11 +271,13 @@ class DiskWindow:
 
         hdr = tk.Frame(card, bg=CARD_BG)
         hdr.pack(fill='x')
-        tk.Label(hdr, text='Programas usando disco agora', fg=FG, bg=CARD_BG,
-                 font=('Segoe UI', 9, 'bold')).pack(side='left')
-        tk.Label(hdr, text='(E/S global aprox.)', fg=DIM_FG, bg=CARD_BG,
-                 font=('Segoe UI', 8)).pack(side='left', padx=(6, 0))
-        self.resmon_btn = _action_button(hdr, 'Monitor de Recursos', self.open_resmon)
+        self._proc_title_lbl = tk.Label(hdr, text='Programas usando disco agora', fg=FG, bg=CARD_BG,
+                                        font=('Segoe UI', pt9, 'bold'))
+        self._proc_title_lbl.pack(side='left')
+        self._proc_sub_lbl = tk.Label(hdr, text='(E/S global aprox.)', fg=DIM_FG, bg=CARD_BG,
+                                      font=('Segoe UI', pt8))
+        self._proc_sub_lbl.pack(side='left', padx=(6, 0))
+        self.resmon_btn = _action_button(hdr, 'Monitor de Recursos', self.open_resmon, font_pt=pt8)
         self.resmon_btn.pack(side='right')
 
         tk.Frame(card, bg=CARD_BORDER, height=1).pack(fill='x', pady=(6, 4))
@@ -223,21 +285,24 @@ class DiskWindow:
         list_host = tk.Frame(card, bg=CARD_BG)
         list_host.pack(fill='x')
         self._proc_empty = tk.Label(list_host, text='Coletando…', fg=DIM_FG, bg=CARD_BG,
-                                    font=('Segoe UI', 8), anchor='w')
+                                    font=('Segoe UI', pt8), anchor='w')
         self._proc_empty.pack(fill='x')
 
         self.proc_rows = []
         for _ in range(PROC_SLOTS):
             row = tk.Frame(list_host, bg=CARD_BG)
-            name = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', 9), anchor='w', width=26)
+            name = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), anchor='w', width=26)
             name.pack(side='left', fill='x', expand=True)
-            tk.Label(row, text='↓', fg=READ_ARROW, bg=CARD_BG, font=('Segoe UI', 8, 'bold')).pack(side='left', padx=(8, 2))
-            read_lbl = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', 8), width=10, anchor='w')
+            ra = tk.Label(row, text='↓', fg=READ_ARROW, bg=CARD_BG, font=('Segoe UI', pt8, 'bold'))
+            ra.pack(side='left', padx=(8, 2))
+            read_lbl = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt8), width=10, anchor='w')
             read_lbl.pack(side='left')
-            tk.Label(row, text='↑', fg=WRITE_ARROW, bg=CARD_BG, font=('Segoe UI', 8, 'bold')).pack(side='left', padx=(8, 2))
-            write_lbl = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', 8), width=10, anchor='w')
+            wa = tk.Label(row, text='↑', fg=WRITE_ARROW, bg=CARD_BG, font=('Segoe UI', pt8, 'bold'))
+            wa.pack(side='left', padx=(8, 2))
+            write_lbl = tk.Label(row, text='', fg=FG, bg=CARD_BG, font=('Segoe UI', pt8), width=10, anchor='w')
             write_lbl.pack(side='left')
-            self.proc_rows.append({'frame': row, 'name': name, 'read': read_lbl, 'write': write_lbl})
+            self.proc_rows.append({'frame': row, 'name': name, 'read_arrow': ra, 'read': read_lbl,
+                                   'write_arrow': wa, 'write': write_lbl})
 
     def _on_canvas_resize(self, event):
         if self._canvas is not None and self._canvas_win is not None:
@@ -306,6 +371,9 @@ class DiskWindow:
             except tk.TclError:
                 pass
         prefs = self.prefs()
+        if self._scale() != self._last_scale:
+            self.apply_scale()
+            return
         view = disk_view(self.monitor.snapshot(), prefs, FG)
         if self.summary_label is not None:
             summary_text, summary_color = disk_summary(view, prefs['colors'], DIM_FG)
@@ -462,6 +530,9 @@ class DiskWindow:
             self.empty.pack(anchor='w')
             return
         self.empty.pack_forget()
+        pt8, pt9, pt10 = self._pt(8), self._pt(9), self._pt(10)
+        bar_w, bar_h = self._px(BAR_WIDTH), self._px(BAR_HEIGHT)
+        act_w, act_h = self._px(ACT_BAR_WIDTH), self._px(ACT_BAR_HEIGHT)
         for index, disk in enumerate(view):
             card = tk.Frame(self.body, bg=CARD_BG, padx=12, pady=9,
                             highlightthickness=1, highlightbackground=CARD_BORDER)
@@ -469,30 +540,30 @@ class DiskWindow:
 
             header = tk.Frame(card, bg=CARD_BG)
             header.pack(fill='x')
-            title = tk.Label(header, fg=FG, bg=CARD_BG, font=('Segoe UI', 10, 'bold'), anchor='w')
+            title = tk.Label(header, fg=FG, bg=CARD_BG, font=('Segoe UI', pt10, 'bold'), anchor='w')
             title.pack(side='left', fill='x', expand=True)
-            temp = tk.Label(header, text='', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', 9, 'bold'), anchor='e')
+            temp = tk.Label(header, text='', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9, 'bold'), anchor='e')
             temp.pack(side='right')
 
             metrics = tk.Frame(card, bg=CARD_BG)
             metrics.pack(fill='x', pady=(6, 0))
-            tk.Label(metrics, text='Uso', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', 9)).pack(side='left')
-            activity_bar = tk.Canvas(metrics, width=ACT_BAR_WIDTH, height=ACT_BAR_HEIGHT,
+            tk.Label(metrics, text='Uso', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9)).pack(side='left')
+            activity_bar = tk.Canvas(metrics, width=act_w, height=act_h,
                                      bg=TROUGH, highlightthickness=0)
             activity_bar.pack(side='left', padx=(6, 6))
-            activity = tk.Label(metrics, bg=CARD_BG, font=('Segoe UI', 9, 'bold'), width=4, anchor='e')
+            activity = tk.Label(metrics, bg=CARD_BG, font=('Segoe UI', pt9, 'bold'), width=4, anchor='e')
             activity.pack(side='left')
 
-            tk.Frame(metrics, bg=CARD_BORDER, width=1, height=14).pack(side='left', padx=10)
-            tk.Label(metrics, text='↓', fg=READ_ARROW, bg=CARD_BG, font=('Segoe UI', 9, 'bold')).pack(side='left')
-            tk.Label(metrics, text='Leitura', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', 9)).pack(side='left', padx=(2, 5))
-            read_rate = tk.Label(metrics, fg=FG, bg=CARD_BG, font=('Segoe UI', 9), width=10, anchor='w')
+            tk.Frame(metrics, bg=CARD_BORDER, width=1, height=self._px(14)).pack(side='left', padx=10)
+            tk.Label(metrics, text='↓', fg=READ_ARROW, bg=CARD_BG, font=('Segoe UI', pt9, 'bold')).pack(side='left')
+            tk.Label(metrics, text='Leitura', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9)).pack(side='left', padx=(2, 5))
+            read_rate = tk.Label(metrics, fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), width=10, anchor='w')
             read_rate.pack(side='left')
 
-            tk.Frame(metrics, bg=CARD_BORDER, width=1, height=14).pack(side='left', padx=10)
-            tk.Label(metrics, text='↑', fg=WRITE_ARROW, bg=CARD_BG, font=('Segoe UI', 9, 'bold')).pack(side='left')
-            tk.Label(metrics, text='Escrita', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', 9)).pack(side='left', padx=(2, 5))
-            write_rate = tk.Label(metrics, fg=FG, bg=CARD_BG, font=('Segoe UI', 9), width=10, anchor='w')
+            tk.Frame(metrics, bg=CARD_BORDER, width=1, height=self._px(14)).pack(side='left', padx=10)
+            tk.Label(metrics, text='↑', fg=WRITE_ARROW, bg=CARD_BG, font=('Segoe UI', pt9, 'bold')).pack(side='left')
+            tk.Label(metrics, text='Escrita', fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9)).pack(side='left', padx=(2, 5))
+            write_rate = tk.Label(metrics, fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), width=10, anchor='w')
             write_rate.pack(side='left')
 
             tk.Frame(card, bg=CARD_BORDER, height=1).pack(fill='x', pady=(8, 6))
@@ -505,19 +576,19 @@ class DiskWindow:
 
                 row = tk.Frame(vol_box, bg=CARD_BG)
                 row.pack(fill='x')
-                name = tk.Label(row, fg=FG, bg=CARD_BG, font=('Segoe UI', 9), anchor='w', width=14, cursor='hand2')
+                name = tk.Label(row, fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), anchor='w', width=14, cursor='hand2')
                 name.pack(side='left')
-                bar = tk.Canvas(row, width=BAR_WIDTH, height=BAR_HEIGHT, bg=TROUGH, highlightthickness=0,
+                bar = tk.Canvas(row, width=bar_w, height=bar_h, bg=TROUGH, highlightthickness=0,
                                 cursor='hand2')
                 bar.pack(side='left', padx=(0, 6))
-                percent = tk.Label(row, fg=FG, bg=CARD_BG, font=('Segoe UI', 9, 'bold'), width=4, anchor='e',
+                percent = tk.Label(row, fg=FG, bg=CARD_BG, font=('Segoe UI', pt9, 'bold'), width=4, anchor='e',
                                    cursor='hand2')
                 percent.pack(side='left', padx=(0, 8))
-                space = tk.Label(row, fg=FG, bg=CARD_BG, font=('Segoe UI', 9), anchor='w', width=17, cursor='hand2')
+                space = tk.Label(row, fg=FG, bg=CARD_BG, font=('Segoe UI', pt9), anchor='w', width=17, cursor='hand2')
                 space.pack(side='left')
-                free = tk.Label(row, fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', 9), anchor='w', width=12, cursor='hand2')
+                free = tk.Label(row, fg=DIM_FG, bg=CARD_BG, font=('Segoe UI', pt9), anchor='w', width=12, cursor='hand2')
                 free.pack(side='left', padx=(4, 4))
-                open_btn = _action_button(row, 'Abrir', lambda l=letter: self.open_volume(l))
+                open_btn = _action_button(row, 'Abrir', lambda l=letter: self.open_volume(l), font_pt=pt8)
                 open_btn.pack(side='right')
                 for widget in (row, name, bar, percent, space, free):
                     widget.bind('<Double-Button-1>', lambda event, l=letter: self.open_volume(l))
@@ -529,20 +600,21 @@ class DiskWindow:
                 rec_stripe.pack(side='left', fill='y', padx=(0, 8))
                 rec_inner = tk.Frame(rec_frame, bg=REC_BG)
                 rec_inner.pack(side='left', fill='x', expand=True)
-                rec_label = tk.Label(rec_inner, text='', fg=FG, bg=REC_BG, font=('Segoe UI', 8, 'bold'), anchor='w')
+                rec_label = tk.Label(rec_inner, text='', fg=FG, bg=REC_BG, font=('Segoe UI', pt8, 'bold'), anchor='w')
                 rec_label.pack(fill='x')
                 rec_btns = tk.Frame(rec_inner, bg=REC_BG)
                 rec_btns.pack(fill='x', pady=(4, 0))
-                cleanup_btn = _action_button(rec_btns, 'Limpeza de disco', lambda l=letter: self.open_cleanup(l))
+                cleanup_btn = _action_button(rec_btns, 'Limpeza de disco',
+                                             lambda l=letter: self.open_cleanup(l), font_pt=pt8)
                 cleanup_btn.pack(side='left', padx=(0, 6))
 
                 row_dict = {}
                 scan_btn = _action_button(rec_btns, 'Maiores pastas',
-                                          lambda l=letter, rd=row_dict: self._start_folder_scan(l, rd))
+                                          lambda l=letter, rd=row_dict: self._start_folder_scan(l, rd), font_pt=pt8)
                 scan_btn.pack(side='left', padx=(0, 6))
                 storage_btn = None
                 if letter == 'C':
-                    storage_btn = _action_button(rec_btns, 'Armazenamento', self.open_storage)
+                    storage_btn = _action_button(rec_btns, 'Armazenamento', self.open_storage, font_pt=pt8)
                     storage_btn.pack(side='left', padx=(0, 6))
 
                 # On-demand largest folders panel (packed only when scanning/has results)
@@ -550,15 +622,16 @@ class DiskWindow:
                                          highlightthickness=1, highlightbackground=CARD_BORDER)
                 f_hdr = tk.Frame(folders_frame, bg=REC_BG)
                 f_hdr.pack(fill='x')
-                folders_status = tk.Label(f_hdr, text='', fg=DIM_FG, bg=REC_BG, font=('Segoe UI', 8), anchor='w')
+                folders_status = tk.Label(f_hdr, text='', fg=DIM_FG, bg=REC_BG, font=('Segoe UI', pt8), anchor='w')
                 folders_status.pack(side='left', fill='x', expand=True)
-                _action_button(f_hdr, '✕', lambda l=letter, rd=row_dict: self._close_folders_panel(l, rd)).pack(side='right')
+                _action_button(f_hdr, '✕', lambda l=letter, rd=row_dict: self._close_folders_panel(l, rd),
+                               font_pt=pt8).pack(side='right')
                 folder_items = []
                 for _ in range(FOLDER_SLOTS):
                     f_row = tk.Frame(folders_frame, bg=REC_BG, cursor='hand2')
-                    path_lbl = tk.Label(f_row, text='', fg=FG, bg=REC_BG, font=('Segoe UI', 8), anchor='w', cursor='hand2')
+                    path_lbl = tk.Label(f_row, text='', fg=FG, bg=REC_BG, font=('Segoe UI', pt8), anchor='w', cursor='hand2')
                     path_lbl.pack(side='left', fill='x', expand=True)
-                    size_lbl = tk.Label(f_row, text='', fg=DIM_FG, bg=REC_BG, font=('Segoe UI', 8), anchor='e', width=10, cursor='hand2')
+                    size_lbl = tk.Label(f_row, text='', fg=DIM_FG, bg=REC_BG, font=('Segoe UI', pt8), anchor='e', width=10, cursor='hand2')
                     size_lbl.pack(side='right')
                     open_cmd = ['']
                     for w in (f_row, path_lbl, size_lbl):
@@ -566,7 +639,8 @@ class DiskWindow:
                     folder_items.append({'frame': f_row, 'path': path_lbl, 'size': size_lbl, 'open_cmd': open_cmd})
 
                 row_dict.update({
-                    'letter': letter, 'name': name, 'bar': bar, 'percent': percent, 'space': space, 'free': free,
+                    'letter': letter, 'name': name, 'bar': bar, 'bar_w': bar_w, 'bar_h': bar_h,
+                    'percent': percent, 'space': space, 'free': free,
                     'open_btn': open_btn, 'rec_frame': rec_frame, 'rec_stripe': rec_stripe, 'rec_label': rec_label,
                     'cleanup_btn': cleanup_btn, 'scan_btn': scan_btn, 'storage_btn': storage_btn,
                     'folders_frame': folders_frame, 'folders_status': folders_status, 'folder_items': folder_items,
@@ -577,6 +651,8 @@ class DiskWindow:
                 'temp': temp,
                 'activity': activity,
                 'activity_bar': activity_bar,
+                'act_w': act_w,
+                'act_h': act_h,
                 'read_rate': read_rate,
                 'write_rate': write_rate,
                 'volumes': rows,
@@ -589,10 +665,10 @@ class DiskWindow:
         act_bar = block['activity_bar']
         act_bar.delete('all')
         if disk['activity_fraction'] is not None:
-            fill_w = int(ACT_BAR_WIDTH * disk['activity_fraction'])
+            fill_w = int(block['act_w'] * disk['activity_fraction'])
             if fill_w > 0:
                 bar_color = IDLE_BAR if disk['activity_color'] == FG else disk['activity_color']
-                act_bar.create_rectangle(0, 0, fill_w, ACT_BAR_HEIGHT, fill=bar_color, width=0)
+                act_bar.create_rectangle(0, 0, fill_w, block['act_h'], fill=bar_color, width=0)
         block['read_rate'].config(text=disk['read_rate'])
         block['write_rate'].config(text=disk['write_rate'])
         for row, volume in zip(block['volumes'], disk['volumes']):
@@ -604,7 +680,7 @@ class DiskWindow:
             bar = row['bar']
             bar.delete('all')
             if volume['fraction'] is not None:
-                bar.create_rectangle(0, 0, int(BAR_WIDTH * volume['fraction']), BAR_HEIGHT,
+                bar.create_rectangle(0, 0, int(row['bar_w'] * volume['fraction']), row['bar_h'],
                                      fill=volume['bar_color'], width=0)
             if volume['space_level'] != 'none':
                 row['rec_stripe'].config(bg=volume['bar_color'])

@@ -10,6 +10,7 @@ import tkinter as tk
 from traffic_history import (KIND_SERIES, ZOOM_STEP, build_chart, format_hover_details,
                              hover_sample, hover_time_formatter, place_tooltip_box,
                              selection_view, summarize, x_to_time, zoom_view)
+from ui_scale import clamp_details_scale, scaled_pt, scaled_px
 
 BG = '#15171a'
 FG = '#e6e6e6'
@@ -118,7 +119,7 @@ class HistoryWindow:
     offset = 0
 
     def __init__(self, master, history, fmt_speed, accent_up, accent_down, work_area=None,
-                 ping_targets=None):
+                 ping_targets=None, scale_fn=None):
         self.master = master
         self.history = history
         self.fmt_speed = fmt_speed
@@ -126,6 +127,7 @@ class HistoryWindow:
         self.accent_down = accent_down
         self.work_area = work_area or pointer_work_area
         self.ping_targets = ping_targets or (lambda: {})  # family -> (ip1, ip2) now configured
+        self.scale_fn = scale_fn or (lambda: 100)
         self.family = 'ipv4'
         self.period_s = 3600
         self.series_filter = None
@@ -135,6 +137,7 @@ class HistoryWindow:
         self._buttons = {}
         self._legend = {}
         self._legend_frames = {}
+        self._legend_titles = []
         self._summary = None
         self._summary_shown = False
         self._chart = None
@@ -144,6 +147,30 @@ class HistoryWindow:
         self._hover_series = frozenset()
         self._after_id = None
         self._raise_id = None
+
+    def _ui_scale(self):
+        return clamp_details_scale(self.scale_fn())
+
+    def _ui_pt(self, base):
+        return scaled_pt(base, self._ui_scale())
+
+    def _ui_px(self, base):
+        return scaled_px(base, self._ui_scale())
+
+    def apply_scale(self):
+        if self.window is None or not self.window.winfo_exists():
+            return
+        pt9 = self._ui_pt(9)
+        for button in self._buttons.values():
+            button.config(font=('Segoe UI', pt9))
+        for title_lbl in self._legend_titles:
+            title_lbl.config(font=('Segoe UI', pt9, 'bold'))
+        for labels in self._legend.values():
+            for label in labels:
+                label.config(font=('Segoe UI', pt9))
+        if self._summary is not None:
+            self._summary.config(font=('Segoe UI', pt9))
+        self.redraw()
 
     def _schedule_raise(self):
         if self.window is None:
@@ -177,6 +204,7 @@ class HistoryWindow:
         self._buttons = {}
         self._legend = {}
         self._legend_frames = {}
+        self._legend_titles = []
         self._summary = None
         self._summary_shown = False
         self._chart = None
@@ -219,7 +247,7 @@ class HistoryWindow:
         self.canvas = tk.Canvas(window, bg=BG, highlightthickness=0)
         self._build_legend(self.canvas)
         self._summary = tk.Label(window, text='', fg=FG, bg=BG, anchor='w', justify='left',
-                                 wraplength=WIDTH - 16)
+                                 font=('Segoe UI', self._ui_pt(9)), wraplength=WIDTH - 16)
         self.canvas.pack(fill='both', expand=True)
         self.canvas.bind('<Configure>', lambda event: self.redraw())
         self.canvas.bind('<ButtonPress-1>', self._drag_start)
@@ -236,16 +264,20 @@ class HistoryWindow:
         row = tk.Frame(window, bg=BG)
         row.pack(fill='x', padx=8, pady=(6, 2))
         self._buttons = {}
+        btn_font = ('Segoe UI', self._ui_pt(9))
         for family, text in (('ipv4', 'IPv4'), ('ipv6', 'IPv6')):
-            button = tk.Button(row, text=text, width=6, command=lambda value=family: self._select_family(value))
+            button = tk.Button(row, text=text, width=6, font=btn_font,
+                               command=lambda value=family: self._select_family(value))
             button.pack(side='left', padx=2)
             self._buttons[family] = button
         for index, (period, text) in enumerate(PERIODS):
-            button = tk.Button(row, text=text, width=5, command=lambda value=period: self._select_period(value))
+            button = tk.Button(row, text=text, width=5, font=btn_font,
+                               command=lambda value=period: self._select_period(value))
             button.pack(side='left', padx=(12 if index == 0 else 2, 2))
             self._buttons[period] = button
         for index, (text, factor) in enumerate((('+', ZOOM_STEP), ('−', 1 / ZOOM_STEP))):
-            button = tk.Button(row, text=text, width=3, command=lambda value=factor: self._zoom(value))
+            button = tk.Button(row, text=text, width=3, font=btn_font,
+                               command=lambda value=factor: self._zoom(value))
             button.pack(side='left', padx=(12 if index == 0 else 2, 2))
 
     def _legend_groups(self):
@@ -256,11 +288,15 @@ class HistoryWindow:
         """One legend placed over the canvas above the panel; the loss one goes under the chart."""
         self._legend = {}
         self._legend_frames = {}
+        self._legend_titles = []
+        pt9 = self._ui_pt(9)
         for key, title, entries in self._legend_groups():
             frame = tk.Frame(canvas, bg=BG)
             self._legend_frames[key] = frame
             if title:
-                tk.Label(frame, text=title, fg=FG, bg=BG, font=('Segoe UI', 9, 'bold')).pack(side='left')
+                lbl = tk.Label(frame, text=title, fg=FG, bg=BG, font=('Segoe UI', pt9, 'bold'))
+                lbl.pack(side='left')
+                self._legend_titles.append(lbl)
             for name, sample, color, text in entries:
                 self._legend[name] = self._legend_item(frame, name, [(sample, color), (text, FG)])
         if 'loss' in self._legend_frames:
@@ -273,8 +309,9 @@ class HistoryWindow:
         """Clickable labels of one legend entry. A series entry is [colour sample, name] on screen
         and returned as [name, sample], so labels[0] is the text the code rewrites."""
         labels = []
+        pt9 = self._ui_pt(9)
         for index, (text, color) in enumerate(parts):
-            label = tk.Label(frame, text=text, fg=color, bg=BG, cursor='hand2')
+            label = tk.Label(frame, text=text, fg=color, bg=BG, font=('Segoe UI', pt9), cursor='hand2')
             label.pack(side='left', padx=((12 if name != 'loss' else 6) if index == 0 else 0, 3))
             label.bind('<Button-1>', lambda event, value=name: self._select_series(value))
             labels.append(label)
@@ -420,7 +457,7 @@ class HistoryWindow:
         _, y0, _, y1 = self._chart.plot
         canvas.create_line(sample.x, y0, sample.x, y1, fill=HOVER_LINE, dash=(3, 3), width=1,
                            tags=('hover',))
-        r = HOVER_DOT_RADIUS
+        r = max(2.5, HOVER_DOT_RADIUS * self._ui_scale() / 100.0)
         for y_val, color in self._hover_dots(sample):
             if y_val is not None:
                 canvas.create_oval(sample.x - r, y_val - r, sample.x + r, y_val + r,
@@ -432,19 +469,20 @@ class HistoryWindow:
                                             ping_labels=self._hover_labels, fmt_time=fmt_time)
         if not rows:
             return
-        pad_x, pad_y, line_h = 9, 6, 17
-        canvas.create_text(pad_x, pad_y, text=header, fill=FG, font=('Segoe UI', 9, 'bold'),
+        pt9 = self._ui_pt(9)
+        pad_x, pad_y, line_h = self._ui_px(9), self._ui_px(6), self._ui_px(17)
+        canvas.create_text(pad_x, pad_y, text=header, fill=FG, font=('Segoe UI', pt9, 'bold'),
                            anchor='nw', tags=('hover', 'hover_box', 'hover_text'))
         for idx, (key, text) in enumerate(rows, start=1):
             ry = pad_y + idx * line_h + 2
             dot_color = self._hover_row_color(key)
             if key in ('loss1', 'loss2'):
-                canvas.create_rectangle(pad_x, ry + 2, pad_x + 5, ry + 13, fill=dot_color, outline='',
-                                        tags=('hover', 'hover_box'))
+                canvas.create_rectangle(pad_x, ry + 2, pad_x + self._ui_px(5), ry + self._ui_px(13),
+                                        fill=dot_color, outline='', tags=('hover', 'hover_box'))
             else:
-                canvas.create_oval(pad_x, ry + 4, pad_x + 7, ry + 11, fill=dot_color, outline='',
-                                   tags=('hover', 'hover_box'))
-            canvas.create_text(pad_x + 12, ry, text=text, fill=FG, font=('Segoe UI', 9),
+                canvas.create_oval(pad_x, ry + self._ui_px(4), pad_x + self._ui_px(7), ry + self._ui_px(11),
+                                   fill=dot_color, outline='', tags=('hover', 'hover_box'))
+            canvas.create_text(pad_x + self._ui_px(12), ry, text=text, fill=FG, font=('Segoe UI', pt9),
                                anchor='nw', tags=('hover', 'hover_box', 'hover_text'))
         bbox = canvas.bbox('hover_text')
         if isinstance(bbox, tuple) and len(bbox) == 4 and all(isinstance(v, (int, float)) for v in bbox):
@@ -506,12 +544,13 @@ class HistoryWindow:
     def _draw_panel(self, panel, ticks, fmt, message):
         canvas = self.canvas
         x0, y0, x1, y1 = panel
+        axis_font = ('Segoe UI', self._ui_pt(9))
         canvas.create_line(x0, y1, x1, y1, fill=FG)
         for y, value in ticks:
             canvas.create_line(x0, y, x1, y, fill=GRID)
-            canvas.create_text(x0 - 6, y, text=fmt(value), fill=FG, anchor='e')
+            canvas.create_text(x0 - 6, y, text=fmt(value), fill=FG, font=axis_font, anchor='e')
         if message:
-            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=message, fill=DIM_FG)
+            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=message, fill=DIM_FG, font=axis_font)
 
     def _lines(self, chart):
         """[(segments, colour, dash)] in drawing order (the last one stays on top)."""
@@ -540,9 +579,10 @@ class HistoryWindow:
         for left, right, mark in chart.bands:  # Loss marks sit at the back (latency only).
             canvas.create_rectangle(left, y0, right, y1, fill=MARK_COLORS[mark], width=0)
         self._draw_panel(chart.plot, *self._panel(chart, series))
+        axis_font = ('Segoe UI', self._ui_pt(9))
         for x, text in chart.x_ticks:
             canvas.create_line(x, y1, x, y1 + 4, fill=FG)
-            canvas.create_text(x, y1 + 6, text=text, fill=FG, anchor='n')
+            canvas.create_text(x, y1 + 6, text=text, fill=FG, font=axis_font, anchor='n')
         for segments, color, dash in self._lines(chart):
             for segment in segments:
                 coordinates = [value for point in segment for value in point]
@@ -552,7 +592,7 @@ class HistoryWindow:
                 canvas.create_line(*coordinates, fill=color, width=1, **options)
         if not points:
             message = 'Coletando dados…' if self.view is None else 'Sem dados neste trecho'
-            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=message, fill=FG)
+            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=message, fill=FG, font=axis_font)
         elif self._hover_pos is not None:
             self._draw_hover()
 

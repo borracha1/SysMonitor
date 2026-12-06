@@ -57,6 +57,7 @@ from taskbar_space import TaskbarSpaceMonitor, choose_layout
 from taskbar_session import TaskbarSession
 from screen_side import screen_key, load_side, save_side, monitor_device
 from usage_limits import load_preferences, usage_color
+from ui_scale import load_text_sizes, shrunk_icon_size
 
 APP_NAME = "SysMonitor"
 CONFIG_PATH = data_dir() / "config.ini"
@@ -165,6 +166,8 @@ DEFAULTS = {
         "opacity": "0.95",       # docked/floating only
         "always_on_top": "true",  # docked/floating only
         "font_size": "8",
+        "icon_size": "8",
+        "details_scale": "100",
         "bg_color": "#000000",   # docked/floating only (taskbar mode is transparent)
         "fg_color": "#e6e6e6",
         "accent_up": "#5fb0ff",
@@ -812,8 +815,10 @@ class MonitorWindow:
 
         bg = self.cfg["bg_color"]
         fg = self.cfg["fg_color"]
-        font_size = self.cfg.getint("font_size")
-        font = ("Segoe UI", font_size)
+        sizes = self._text_sizes()
+        self.font = tkfont.Font(root=self.root, family="Segoe UI", size=sizes["font_size"])
+        self._status_icon_font = tkfont.Font(root=self.root, family="Segoe UI", size=sizes["icon_size"])
+        font = self.font
 
         frame = tk.Frame(self.root, bg=bg)
         frame.pack(fill="both", expand=True)
@@ -843,7 +848,7 @@ class MonitorWindow:
             self.lbl_mem.pack(side="left", padx=(0, 8))
             if getattr(self, "disk_enabled", False):
                 self._build_disk_row(frame, bg, fg, font).pack(side="left", padx=(0, 8))
-            self.lbl_status = tk.Label(frame, text="", fg="#ff6b6b", bg=bg, font=("Segoe UI", 7))
+            self.lbl_status = tk.Label(frame, text="", fg="#ff6b6b", bg=bg, font=self._status_icon_font)
             self.lbl_status.pack(side="left")
         else:
             pad = dict(padx=6, pady=1)
@@ -854,7 +859,7 @@ class MonitorWindow:
             self.cpu_row = self._build_hardware_row(frame, 'cpu', bg, fg, font)
             self.gpu_row = self._build_hardware_row(frame, 'gpu', bg, fg, font)
             self.lbl_mem = tk.Label(frame, text="MEM: --%", fg=fg, bg=bg, font=font, anchor="w")
-            self.lbl_status = tk.Label(frame, text="", fg="#ff6b6b", bg=bg, font=("Segoe UI", 7), anchor="w")
+            self.lbl_status = tk.Label(frame, text="", fg="#ff6b6b", bg=bg, font=self._status_icon_font, anchor="w")
 
             widgets = (self.lbl_up, self.lbl_down) + ((self.ping_panel,) if self.ping_enabled else ()) \
                 + (self.cpu_row, self.gpu_row, self.lbl_mem)
@@ -881,13 +886,17 @@ class MonitorWindow:
         setattr(self, 'lbl_' + metric + '_temp', temp)
         return row
 
+    def _text_sizes(self):
+        from ui_scale import load_text_sizes
+        return load_text_sizes(self.full_cfg if hasattr(self, "full_cfg") else self.cfg)
+
     def _make_disk_fonts(self, size):
         family, self._disk_glyph = disk_icon_choice(set(tkfont.families(self.root)))
         self._disk_icon_font = tkfont.Font(root=self.root, family=family, size=size)
 
     def _build_disk_row(self, parent, bg, fg, font):
         """Docked/floating: the disk icon and its alert text side by side in one frame."""
-        self._make_disk_fonts(self.cfg.getint("font_size"))
+        self._make_disk_fonts(self._text_sizes()["icon_size"])
         self.disk_row = tk.Frame(parent, bg=bg)
         self.lbl_disk_icon = tk.Label(self.disk_row, text=self._disk_glyph, fg=fg, bg=bg, font=self._disk_icon_font,
                                       bd=0, padx=0, pady=0)
@@ -950,10 +959,12 @@ class MonitorWindow:
         font-measured columns on a transparent (colour-keyed) background."""
         key = EMBED_KEY_COLOR
         fg = self.cfg["fg_color"]
-        self.font = tkfont.Font(root=self.root, family="Segoe UI", size=self.cfg.getint("font_size"))
+        sizes = self._text_sizes()
+        self.font = tkfont.Font(root=self.root, family="Segoe UI", size=sizes["font_size"])
+        self._status_icon_font = tkfont.Font(root=self.root, family="Segoe UI", size=sizes["icon_size"])
         self._line_h = self.font.metrics("linespace")
         if getattr(self, "disk_enabled", False):
-            self._make_disk_fonts(self.cfg.getint("font_size"))  # Before the columns: they measure the glyph.
+            self._make_disk_fonts(sizes["icon_size"])  # Before the columns: they measure the glyph.
         self._calculate_embedded_columns()
 
         common: dict[str, Any] = dict(bg=key, font=self.font, anchor="w", bd=0, padx=0, pady=0, highlightthickness=0)
@@ -972,10 +983,12 @@ class MonitorWindow:
             self.lbl_disk_icon = tk.Label(self.root, text=self._disk_glyph, fg=fg, font=self._disk_icon_font,
                                           **icon_common)
             self.lbl_disk = tk.Label(self.root, text="", fg=fg, **common)
-        self.lbl_status = tk.Label(self.root, text="", fg="#ff6b6b", **common)
+        status_common = {k: v for k, v in common.items() if k != "font"}
+        self.lbl_status = tk.Label(self.root, text="", fg="#ff6b6b", font=self._status_icon_font, **status_common)
 
-    def _embedded_columns(self, level, measure=None, icon_measure=None):
-        if measure is None:
+    def _embedded_columns(self, level, measure=None, icon_measure=None, status_measure=None):
+        default_measure = measure is None
+        if default_measure:
             measure = self.font.measure
         pad, gap = 4, 5
         vis = self._compact_visibility(level)
@@ -989,7 +1002,10 @@ class MonitorWindow:
         if getattr(self, 'disk_enabled', False):
             icon_measure = icon_measure or self._disk_icon_font.measure
             w_disk = icon_measure(self._disk_glyph) + measure(" Z: 100%")
-        w_st = measure("⚠") + 2
+        if status_measure is None:
+            status_font = getattr(self, '_status_icon_font', None) if default_measure else None
+            status_measure = status_font.measure if status_font is not None else measure
+        w_st = status_measure("⚠") + 2
         widths = {"net": w_net, "ping": w_ping, "hw": w_hw, "mem": w_mem}
         if w_disk:
             widths["disk"] = w_disk
@@ -1034,33 +1050,89 @@ class MonitorWindow:
                 root=self.root, family=self._disk_icon_font.cget("family"), size=size)
         return self._taskbar_icon_fonts[size]
 
-    def _taskbar_columns_at(self, level, size):
-        icon = self._taskbar_icon_font(size).measure if getattr(self, 'disk_enabled', False) else None
-        return self._embedded_columns(level, self._taskbar_measure_font(size).measure, icon)
+    def _taskbar_columns_at(self, level, size, icon_size=None):
+        icon_size = size if icon_size is None else icon_size
+        icon = self._taskbar_icon_font(icon_size).measure if getattr(self, 'disk_enabled', False) else None
+        status = self._taskbar_measure_font(icon_size).measure
+        return self._embedded_columns(level, self._taskbar_measure_font(size).measure, icon, status)
 
     def _taskbar_widths(self):
-        size = self.cfg.getint("font_size")
-        return tuple(self._taskbar_columns_at(level, size)[1] for level in range(3))
+        sizes = self._text_sizes()
+        return tuple(self._taskbar_columns_at(level, sizes["font_size"], sizes["icon_size"])[1] for level in range(3))
 
     def _taskbar_shrink(self):
         from taskbar_space import MIN_TASKBAR_FONT
-        return tuple((size, tuple(self._taskbar_columns_at(level, size)[1] for level in range(3)))
-                     for size in range(self.cfg.getint("font_size") - 1, MIN_TASKBAR_FONT - 1, -1))
+        from ui_scale import shrunk_icon_size
+        sizes = self._text_sizes()
+        base_f, base_i = sizes["font_size"], sizes["icon_size"]
+        return tuple(
+            (size, tuple(self._taskbar_columns_at(level, size, shrunk_icon_size(base_f, base_i, size, MIN_TASKBAR_FONT))[1]
+                         for level in range(3)))
+            for size in range(base_f - 1, MIN_TASKBAR_FONT - 1, -1)
+        )
 
-    def _apply_taskbar_font(self, size):
-        size = self.cfg.getint("font_size") if size is None else size
-        if self.font.cget('size') == size:
+    def _apply_taskbar_font(self, size, force=False):
+        sizes = self._text_sizes()
+        base_f, base_i = sizes["font_size"], sizes["icon_size"]
+        if size is None:
+            font_sz, icon_sz = base_f, base_i
+        else:
+            from taskbar_space import MIN_TASKBAR_FONT
+            from ui_scale import shrunk_icon_size
+            font_sz = size
+            icon_sz = shrunk_icon_size(base_f, base_i, size, MIN_TASKBAR_FONT)
+        cur_icon = self._disk_icon_font.cget('size') if getattr(self, 'disk_enabled', False) else (
+            self._status_icon_font.cget('size') if hasattr(self, '_status_icon_font') else self.font.cget('size'))
+        if not force and self.font.cget('size') == font_sz and cur_icon == icon_sz:
             return
-        self.font.configure(size=size)
+        self.font.configure(size=font_sz)
         self._line_h = self.font.metrics("linespace")
         if hasattr(self, '_net_font'):
-            self._net_font.configure(size=size)
+            self._net_font.configure(size=font_sz)
         if getattr(self, 'disk_enabled', False):
-            self._disk_icon_font.configure(size=size)
+            self._disk_icon_font.configure(size=icon_sz)
+        if hasattr(self, '_status_icon_font'):
+            self._status_icon_font.configure(size=icon_sz)
         self._calculate_embedded_columns()
         self._layout_embedded(self.root.winfo_height())
         if hasattr(self, '_last_metrics'):
             self._update_net_split(self._last_metrics)
+
+    def apply_text_sizes(self):
+        """Apply current [window] font_size and icon_size live without rebuilding."""
+        sizes = self._text_sizes()
+        if self.mode == 'taskbar':
+            if self.embedder is not None:
+                self.embedder._layout_key = None
+            self._apply_taskbar_font(None, force=True)
+            self._refresh_taskbar_layout()
+            return
+        if hasattr(self, 'font'):
+            self.font.configure(size=sizes["font_size"])
+        if hasattr(self, '_net_font'):
+            self._net_font.configure(size=sizes["font_size"])
+        if getattr(self, 'disk_enabled', False) and hasattr(self, '_disk_icon_font'):
+            self._disk_icon_font.configure(size=sizes["icon_size"])
+        if hasattr(self, '_status_icon_font'):
+            self._status_icon_font.configure(size=sizes["icon_size"])
+        if self.ping_enabled and hasattr(self, '_ping_font'):
+            self._ping_font.configure(size=sizes["font_size"])
+            height = self._ping_font.metrics("linespace")
+            marker_width = self._ping_font.measure("v6·A ")
+            width = ping_column_width(self._ping_font.measure,
+                                      self.ping_groups[self._ping_layout_family], self.ping_timeout_ms)
+            self.ping_panel.config(width=width, height=2 * height)
+            self.ping_marker_label.place_configure(x=0, y=0, width=marker_width, height=height)
+            for index, label in enumerate(self.ping_labels):
+                label.place_configure(x=marker_width, y=index * height, width=width - marker_width, height=height)
+        if hasattr(self, '_last_metrics'):
+            self._update_labels(self._last_metrics)
+        if self.mode == 'docked':
+            self._dock_to_taskbar()
+        else:
+            self.root.update_idletasks()
+            self.root.geometry(f"{max(150, self.root.winfo_reqwidth())}x"
+                               f"{max(130, self.root.winfo_reqheight())}")
 
     def _apply_space_level(self, level):
         if level == self._space_level:
@@ -1117,7 +1189,12 @@ class MonitorWindow:
             if col == "ping":
                 x += self._ping_marker_width
                 w -= self._ping_marker_width
-            lbl.place(x=x, y=y, width=w, height=ls)
+            if col == "st" and hasattr(self, "_status_icon_font"):
+                st_h = self._status_icon_font.metrics("linespace")
+                y_st = max(0, (height - st_h) // 2)
+                lbl.place(x=x, y=y_st, width=w, height=min(height, st_h))
+            else:
+                lbl.place(x=x, y=y, width=w, height=ls)
         self._position_hardware_parts()
         if getattr(self, 'disk_enabled', False):
             if not vis['disk']:
@@ -1126,7 +1203,9 @@ class MonitorWindow:
             else:
                 x, w = self._cols["disk"]
                 w_icon = self._disk_icon_font.measure(self._disk_glyph)
-                self.lbl_disk_icon.place(x=x, y=ym, width=w_icon, height=ls)
+                icon_h = self._disk_icon_font.metrics("linespace")
+                y_icon = max(0, (height - icon_h) // 2)
+                self.lbl_disk_icon.place(x=x, y=y_icon, width=w_icon, height=min(height, icon_h))
                 self.lbl_disk.place(x=x + w_icon, y=ym, width=w - w_icon, height=ls)
         if self.ping_enabled:
             if not vis['ping']:
@@ -1323,7 +1402,10 @@ class MonitorWindow:
                 menu.add_radiobutton(label=title, value=side, variable=self._taskbar_side_var,
                                      command=lambda value=side: self._select_taskbar_side(value))
             menu.add_command(label="Modo compacto…", command=self._edit_compact_mode)
+            menu.add_command(label="Tamanho do texto e ícones…", command=self._edit_text_sizes)
             menu.add_separator()
+        else:
+            menu.add_command(label="Tamanho do texto e ícones…", command=self._edit_text_sizes)
         menu.add_command(label="Histórico de tráfego…", command=self._open_traffic_history)
         if self.ping_enabled and self.ping_monitor is not None:
             menu.add_command(label="Latência e perda…", command=self._open_latency_history)
@@ -1376,6 +1458,27 @@ class MonitorWindow:
         from compact_mode_ui import open_compact_editor
         return open_compact_editor(self.master, self.full_cfg, CONFIG_PATH,
                                    on_saved=lambda _: self._on_compact_mode_saved())
+
+    def _edit_text_sizes(self):
+        from ui_scale_ui import open_text_size_editor
+        return open_text_size_editor(
+            self.master, self.full_cfg, CONFIG_PATH,
+            on_preview=lambda _: self._on_text_sizes_changed(),
+            on_saved=lambda _: self._on_text_sizes_changed(),
+        )
+
+    def _on_text_sizes_changed(self):
+        if getattr(self, 'session', None) is not None:
+            self.session.sync_settings()
+        else:
+            self.apply_text_sizes()
+        for name in ('TRAFFIC_HISTORY_UI', 'LATENCY_HISTORY_UI', 'DISK_UI'):
+            ui = globals().get(name)
+            if ui is not None and hasattr(ui, 'apply_scale'):
+                try:
+                    ui.apply_scale()
+                except Exception:
+                    pass
 
     def _on_compact_mode_saved(self):
         if getattr(self, 'session', None) is not None:
@@ -1937,12 +2040,16 @@ def main():
     app_root.withdraw()
     app_root.report_callback_exception = MonitorWindow._log_tk_callback_exception
 
+    details_scale = lambda: load_text_sizes(cfg)["details_scale"]
+
     global TRAFFIC_HISTORY_UI, LATENCY_HISTORY_UI
     TRAFFIC_HISTORY_UI = TrafficHistoryWindow(app_root, traffic_history, fmt_speed,
-                                              cfg["window"]["accent_up"], cfg["window"]["accent_down"])
+                                              cfg["window"]["accent_up"], cfg["window"]["accent_down"],
+                                              scale_fn=details_scale)
     LATENCY_HISTORY_UI = LatencyHistoryWindow(app_root, traffic_history, fmt_speed,
                                               cfg["window"]["accent_up"], cfg["window"]["accent_down"],
-                                              ping_targets=lambda: dict(ping.groups) if ping else {})
+                                              ping_targets=lambda: dict(ping.groups) if ping else {},
+                                              scale_fn=details_scale)
 
     global TOP_PROCESSES
     TOP_PROCESSES = TopProcessesMonitor(log=_log_event)
@@ -1965,7 +2072,8 @@ def main():
         DISK_MONITOR = DiskMonitor(log=_log_event)
     DISK_MONITOR.start()
     try:
-        DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg), top_processes=TOP_PROCESSES)
+        DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg),
+                             top_processes=TOP_PROCESSES, scale_fn=details_scale)
     except TypeError:
         DISK_UI = DiskWindow(app_root, DISK_MONITOR, lambda: load_preferences(cfg))
 
@@ -2079,5 +2187,5 @@ def main():
 if __name__ == "__main__":
     if is_self_check(sys.argv[1:]):
         sys.exit(run_self_check("widget", ("usage_limits_ui", "lhm_launcher", "tkinter.messagebox", "disk_ui",
-                                           "compact_mode", "compact_mode_ui"), uia=True))
+                                           "compact_mode", "compact_mode_ui", "ui_scale", "ui_scale_ui"), uia=True))
     main()
