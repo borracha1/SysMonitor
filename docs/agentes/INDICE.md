@@ -1,4 +1,4 @@
-Atualizado em 2026-12-04 (1.4.0 publicada)
+Atualizado em 2026-12-05 (1.5.0 publicada)
 
 # SysMonitor · entrada para agentes
 Monitor local de rede, CPU, GPU e memória para usuários de Windows com HVCI ativo.
@@ -31,6 +31,11 @@ Inclui a 1.0.3 (avisos por família), o histórico (5/15 min/1 h/4 h, zoom, sele
 | histórico, limitações, pendências ou versão | [estado.md](estado.md) |
 | discos: coluna do widget, janela Discos, E/S por processo | [interface.md](interface.md), [arquitetura.md](arquitetura.md), [sensores-coleta.md](sensores-coleta.md) e [telas.md](telas.md) |
 | tooltip do top 3 de CPU/MEM (widget e bandeja) | [interface.md](interface.md), [arquitetura.md](arquitetura.md) e [armadilhas.md](armadilhas.md) |
+
+## Versão 1.5.0 (publicada)
+- **Tela `SysMonitor · Discos` evoluída (`disk_monitor.py`, `disk_ui.py`, `top_processes.py`):** programas usando disco agora (top 5 em E/S global aprox. com `↓ Leitura` e `↑ Escrita` separadas, botão `Monitor de Recursos`, coleta ativa só com a janela aberta), alertas e recomendações quando um volume atinge Warning/High (com `Limpeza de disco`, `Maiores pastas` sob demanda em thread própria e `Armazenamento` no `C:`), toast automático com histerese de 3% ao cruzar espaço crítico (`[disk] notify_low_space=true`), temperatura dos discos via LHM, percentual de espaço, resumo no topo e rolagem automática.
+- **Tamanho de texto e ícones (`ui_scale.py`, `ui_scale_ui.py`, `sys_monitor.py`, `taskbar_session.py`, `disk_ui.py`, `traffic_history_ui.py`):** opção `Tamanho do texto e ícones…` no menu (todos os modos) com prévia ao vivo para texto na barra (`6–14 pt`), ícones na barra (`6–18 pt`, com vínculo opcional e encolhimento proporcional) e escala das janelas de detalhes (`80–160%`), persistidos atomicamente em `[window]`.
+- Publicada em 2026-12-05: `main` = `versao-1.5`, tag `v1.5.0`, release oficial (Latest). 619 testes OK. `version.py` = 1.5.0.
 
 ## Versão 1.4.0 (publicada)
 Hover nos gráficos de **Tráfego** e **Latência e perda**: ao passar o mouse sobre os gráficos, mostra linha vertical guia, marcadores sobre as curvas ativas e caixa de detalhes com horário (ou intervalo/pico em pixels agregados), velocidades ↓/↑ ou RTT por IP configurado e estado de perda, respeitando o filtro clicável da legenda, buracos de coleta, arraste de seleção, zoom e atualização automática. Publicada em 2026-12-04: `main` = `versao-1.4`, tag `v1.4.0`, release oficial (Latest). 599 testes OK. `version.py` = 1.4.0.
