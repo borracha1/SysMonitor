@@ -50,9 +50,12 @@ from net_split import PacketCounters, split_rates, net_column_width, net_family_
 from traffic_history import TrafficHistory, TrafficRecorder
 from traffic_history_ui import LatencyHistoryWindow, TrafficHistoryWindow
 from top_processes import TopProcessesMonitor
-from disk_monitor import DiskMonitor, DiskSpaceNotifier, alert_disk
+from disk_monitor import DiskMonitor, DiskSpaceNotifier, alert_disk, alert_disks
 from disk_etw import DiskEtwClient
 from disk_ui import DiskWindow
+from ip_history import IpHistoryStore, IpConnectionsMonitor
+from ip_enrichment import IpEnricher
+from ip_report_ui import IpReportWindow
 from hover_tooltip import HoverTooltip
 from taskbar_space import TaskbarSpaceMonitor, choose_layout
 from taskbar_session import TaskbarSession
@@ -409,6 +412,10 @@ LATENCY_HISTORY_UI = None
 TOP_PROCESSES = None  # One process-wide sampler of the top 3 programs; set by main().
 DISK_MONITOR = None  # One process-wide disk collector and its window; set by main().
 DISK_UI = None
+IP_STORE = None  # Process-wide SQLite IP history, monitor, enricher and report window; set by main().
+IP_MONITOR = None
+IP_ENRICHER = None
+IP_REPORT_UI = None
 DISK_ICON_FALLBACK = ("Segoe UI Symbol", "\U0001F5B4")
 
 
@@ -845,8 +852,12 @@ class MonitorWindow:
             self.cpu_row.pack(anchor="w")
             self.gpu_row.pack(anchor="w")
 
-            self.lbl_mem = tk.Label(frame, text="MEM --%", fg=fg, bg=bg, font=font, anchor="w")
-            self.lbl_mem.pack(side="left", padx=(0, 8))
+            col_mem = tk.Frame(frame, bg=bg)
+            col_mem.pack(side="left", fill="y", padx=(0, 8))
+            self.lbl_mem_title = tk.Label(col_mem, text="MEM", fg=fg, bg=bg, font=font, anchor="center", bd=0, padx=0, pady=0)
+            self.lbl_mem = tk.Label(col_mem, text="--%", fg=fg, bg=bg, font=font, anchor="center", bd=0, padx=0, pady=0)
+            self.lbl_mem_title.pack(anchor="center")
+            self.lbl_mem.pack(anchor="center")
             if getattr(self, "disk_enabled", False):
                 self._build_disk_row(frame, bg, fg, font).pack(side="left", padx=(0, 8))
             self.lbl_status = tk.Label(frame, text="", fg="#ff6b6b", bg=bg, font=self._status_icon_font)
@@ -859,6 +870,7 @@ class MonitorWindow:
                 self.ping_panel = self._build_ping_panel(frame, bg, font)
             self.cpu_row = self._build_hardware_row(frame, 'cpu', bg, fg, font)
             self.gpu_row = self._build_hardware_row(frame, 'gpu', bg, fg, font)
+            self.lbl_mem_title = None
             self.lbl_mem = tk.Label(frame, text="MEM: --%", fg=fg, bg=bg, font=font, anchor="w")
             self.lbl_status = tk.Label(frame, text="", fg="#ff6b6b", bg=bg, font=self._status_icon_font, anchor="w")
 
@@ -896,14 +908,41 @@ class MonitorWindow:
         self._disk_icon_font = tkfont.Font(root=self.root, family=family, size=size)
 
     def _build_disk_row(self, parent, bg, fg, font):
-        """Docked/floating: the disk icon and its alert text side by side in one frame."""
+        """Docked: 2-line Option B slots (icon+letter / pct) + extra disks; floating: inline row."""
         self._make_disk_fonts(self._text_sizes()["icon_size"])
+        self._disk_alert_count = 0
         self.disk_row = tk.Frame(parent, bg=bg)
-        self.lbl_disk_icon = tk.Label(self.disk_row, text=self._disk_glyph, fg=fg, bg=bg, font=self._disk_icon_font,
-                                      bd=0, padx=0, pady=0)
-        self.lbl_disk = tk.Label(self.disk_row, text="", fg=fg, bg=bg, font=font, anchor="w", bd=0, padx=0, pady=0)
-        self.lbl_disk_icon.pack(side="left")
-        self.lbl_disk.pack(side="left")
+        if self.mode == "docked":
+            first = tk.Frame(self.disk_row, bg=bg)
+            first.pack(side="left", fill="y")
+            top = tk.Frame(first, bg=bg)
+            top.pack(anchor="center")
+            self.lbl_disk_icon = tk.Label(top, text=self._disk_glyph, fg=fg, bg=bg, font=self._disk_icon_font,
+                                          bd=0, padx=0, pady=0)
+            self.lbl_disk_letter = tk.Label(top, text="", fg=fg, bg=bg, font=font, anchor="w", bd=0, padx=0, pady=0)
+            self.lbl_disk_icon.pack(side="left")
+            self.lbl_disk_letter.pack(side="left")
+            self.lbl_disk = tk.Label(first, text="", fg=fg, bg=bg, font=font, anchor="center", bd=0, padx=0, pady=0)
+            self.lbl_disk.pack(anchor="center")
+            self._disk_extra_frames = []
+            self._disk_extra_slots = []
+            for _ in range(5):
+                slot = tk.Frame(self.disk_row, bg=bg)
+                lbl_l = tk.Label(slot, text="", fg=fg, bg=bg, font=font, anchor="center", bd=0, padx=0, pady=0)
+                lbl_p = tk.Label(slot, text="", fg=fg, bg=bg, font=font, anchor="center", bd=0, padx=0, pady=0)
+                lbl_l.pack(anchor="center")
+                lbl_p.pack(anchor="center")
+                self._disk_extra_frames.append(slot)
+                self._disk_extra_slots.append((lbl_l, lbl_p))
+        else:
+            self.lbl_disk_icon = tk.Label(self.disk_row, text=self._disk_glyph, fg=fg, bg=bg, font=self._disk_icon_font,
+                                          bd=0, padx=0, pady=0)
+            self.lbl_disk_letter = None
+            self.lbl_disk = tk.Label(self.disk_row, text="", fg=fg, bg=bg, font=font, anchor="w", bd=0, padx=0, pady=0)
+            self.lbl_disk_icon.pack(side="left")
+            self.lbl_disk.pack(side="left")
+            self._disk_extra_frames = []
+            self._disk_extra_slots = []
         return self.disk_row
 
     def _compact_visibility(self, level=None):
@@ -978,12 +1017,21 @@ class MonitorWindow:
         self.lbl_gpu = tk.Label(self.root, text="GPU --% ", fg=fg, **common)
         self.lbl_cpu_temp = tk.Label(self.root, text="--°", fg=fg, **common)
         self.lbl_gpu_temp = tk.Label(self.root, text="--°", fg=fg, **common)
-        self.lbl_mem = tk.Label(self.root, text="MEM --%", fg=fg, **common)
+        centered: dict[str, Any] = {**common, "anchor": "center"}
+        self.lbl_mem_title = tk.Label(self.root, text="MEM", fg=fg, **centered)
+        self.lbl_mem = tk.Label(self.root, text="--%", fg=fg, **centered)
         if getattr(self, "disk_enabled", False):
+            self._disk_alert_count = 0
             icon_common = {k: v for k, v in common.items() if k != "font"}
             self.lbl_disk_icon = tk.Label(self.root, text=self._disk_glyph, fg=fg, font=self._disk_icon_font,
                                           **icon_common)
-            self.lbl_disk = tk.Label(self.root, text="", fg=fg, **common)
+            self.lbl_disk_letter = tk.Label(self.root, text="", fg=fg, **common)
+            self.lbl_disk = tk.Label(self.root, text="", fg=fg, **centered)
+            self._disk_extra_slots = [
+                (tk.Label(self.root, text="", fg=fg, **centered),
+                 tk.Label(self.root, text="", fg=fg, **centered))
+                for _ in range(5)
+            ]
         status_common = {k: v for k, v in common.items() if k != "font"}
         self.lbl_status = tk.Label(self.root, text="", fg="#ff6b6b", font=self._status_icon_font, **status_common)
 
@@ -998,11 +1046,17 @@ class MonitorWindow:
             measure, self.ping_groups[self._ping_layout_family], self.ping_timeout_ms
         ) if self.ping_enabled else 0
         w_hw = max(measure("CPU 100% 100°"), measure("GPU 100% 100°"))
-        w_mem = measure("MEM 100%")
+        w_mem = max(measure("MEM"), measure("100%"))
         w_disk = 0
         if getattr(self, 'disk_enabled', False):
             icon_measure = icon_measure or self._disk_icon_font.measure
-            w_disk = icon_measure(self._disk_glyph) + measure(" Z: 100%")
+            w_first = max(icon_measure(self._disk_glyph) + measure(" Z:"), measure("100%"))
+            extra_count = max(0, getattr(self, '_disk_alert_count', 0) - 1)
+            if extra_count > 0:
+                w_extra = max(measure("Z:"), measure("100%"))
+                w_disk = w_first + extra_count * (4 + w_extra)
+            else:
+                w_disk = w_first
         if status_measure is None:
             status_font = getattr(self, '_status_icon_font', None) if default_measure else None
             status_measure = status_font.measure if status_font is not None else measure
@@ -1180,7 +1234,8 @@ class MonitorWindow:
             (self.lbl_up, "net", y0), (self.lbl_down, "net", y1),
             *((label, "ping", y0 + i * ls) for i, label in enumerate(self.ping_labels)),
             (self.lbl_cpu, "hw", y0), (self.lbl_gpu, "hw", y1),
-            (self.lbl_mem, "mem", ym), (self.lbl_status, "st", ym),
+            (self.lbl_mem_title, "mem", y0), (self.lbl_mem, "mem", y1),
+            (self.lbl_status, "st", ym),
         )
         for lbl, col, y in placements:
             if col != "st" and not vis[col]:
@@ -1198,16 +1253,47 @@ class MonitorWindow:
                 lbl.place(x=x, y=y, width=w, height=ls)
         self._position_hardware_parts()
         if getattr(self, 'disk_enabled', False):
+            extras = getattr(self, '_disk_extra_slots', ())
             if not vis['disk']:
                 self.lbl_disk_icon.place_forget()
+                if getattr(self, 'lbl_disk_letter', None) is not None:
+                    self.lbl_disk_letter.place_forget()
                 self.lbl_disk.place_forget()
+                for lbl_l, lbl_p in extras:
+                    lbl_l.place_forget()
+                    lbl_p.place_forget()
             else:
                 x, w = self._cols["disk"]
                 w_icon = self._disk_icon_font.measure(self._disk_glyph)
                 icon_h = self._disk_icon_font.metrics("linespace")
-                y_icon = max(0, (height - icon_h) // 2)
-                self.lbl_disk_icon.place(x=x, y=y_icon, width=w_icon, height=min(height, icon_h))
-                self.lbl_disk.place(x=x + w_icon, y=ym, width=w - w_icon, height=ls)
+                w_first = max(w_icon + self.font.measure(" Z:"), self.font.measure("100%"))
+                n = getattr(self, '_disk_alert_count', 0)
+                if n <= 0:
+                    y_icon = max(0, (height - icon_h) // 2)
+                    x_icon = x + max(0, (w_first - w_icon) // 2)
+                    self.lbl_disk_icon.place(x=x_icon, y=y_icon, width=w_icon, height=min(height, icon_h))
+                    if getattr(self, 'lbl_disk_letter', None) is not None:
+                        self.lbl_disk_letter.place_forget()
+                    self.lbl_disk.place_forget()
+                    for lbl_l, lbl_p in extras:
+                        lbl_l.place_forget()
+                        lbl_p.place_forget()
+                else:
+                    h_icon = min(height, icon_h)
+                    y_icon = max(0, min(height - h_icon, y0 + (ls - h_icon) // 2))
+                    self.lbl_disk_icon.place(x=x, y=y_icon, width=w_icon, height=h_icon)
+                    if getattr(self, 'lbl_disk_letter', None) is not None:
+                        self.lbl_disk_letter.place(x=x + w_icon, y=y0, width=max(0, w_first - w_icon), height=ls)
+                    self.lbl_disk.place(x=x, y=y1, width=w_first, height=ls)
+                    w_extra = max(self.font.measure("Z:"), self.font.measure("100%"))
+                    for idx, (lbl_l, lbl_p) in enumerate(extras):
+                        if idx < n - 1:
+                            xi = x + w_first + 4 + idx * (4 + w_extra)
+                            lbl_l.place(x=xi, y=y0, width=w_extra, height=ls)
+                            lbl_p.place(x=xi, y=y1, width=w_extra, height=ls)
+                        else:
+                            lbl_l.place_forget()
+                            lbl_p.place_forget()
         if self.ping_enabled:
             if not vis['ping']:
                 self.ping_marker_label.place_forget()
@@ -1305,7 +1391,7 @@ class MonitorWindow:
             measure = self._net_font.measure
             extra_net = net_column_width(measure, True) - net_column_width(measure, False)
         w = self.cfg.getint("taskbar_width") + ping_width + extra_net
-        if getattr(self, "_net_active", False):
+        if getattr(self, "_net_active", False) or getattr(self, "_disk_alert_count", 0) > 1:
             self.root.update_idletasks()
             w = max(w, self.root.winfo_reqwidth())
         h = self.cfg.getint("docked_height", fallback=36)
@@ -1412,6 +1498,8 @@ class MonitorWindow:
             menu.add_command(label="Latência e perda…", command=self._open_latency_history)
         if getattr(self, 'disk_enabled', False):
             menu.add_command(label="Discos…", command=self._open_disks)
+        if globals().get('IP_REPORT_UI') is not None:
+            menu.add_command(label="Conexões e IPs…", command=self._open_ip_report)
         menu.add_command(label="Configurar limites de uso…", command=self._edit_usage_limits)
         menu.add_separator()
         menu.add_command(label="Fechar", command=self.quit)
@@ -1473,7 +1561,7 @@ class MonitorWindow:
             self.session.sync_settings()
         else:
             self.apply_text_sizes()
-        for name in ('TRAFFIC_HISTORY_UI', 'LATENCY_HISTORY_UI', 'DISK_UI'):
+        for name in ('TRAFFIC_HISTORY_UI', 'LATENCY_HISTORY_UI', 'DISK_UI', 'IP_REPORT_UI'):
             ui = globals().get(name)
             if ui is not None and hasattr(ui, 'apply_scale'):
                 try:
@@ -1629,14 +1717,25 @@ class MonitorWindow:
         if not getattr(self, "_closing", False) and getattr(self, "_hover", None) is not None:
             self._hover.pointer_moved()
 
+    def _disk_labels(self):
+        labels = [self.lbl_disk_icon]
+        if getattr(self, 'lbl_disk_letter', None) is not None:
+            labels.append(self.lbl_disk_letter)
+        labels.append(self.lbl_disk)
+        for lbl_l, lbl_p in getattr(self, '_disk_extra_slots', ()):
+            labels.append(lbl_l)
+            labels.append(lbl_p)
+        return tuple(labels)
+
     def _hover_hit(self):
-        """(kind, screen rect) of the CPU or MEM label under the Windows cursor, or None."""
+        """(kind, screen rect) of the CPU, MEM or Disk labels under the Windows cursor, or None."""
         if getattr(self, "_closing", False):
             return None
         x, y = _cursor_pos()
-        targets = [("cpu", (self.lbl_cpu, self.lbl_cpu_temp)), ("mem", (self.lbl_mem,))]
+        mem_labels = tuple(l for l in (getattr(self, 'lbl_mem_title', None), self.lbl_mem) if l is not None)
+        targets = [("cpu", (self.lbl_cpu, self.lbl_cpu_temp)), ("mem", mem_labels)]
         if getattr(self, 'disk_enabled', False):
-            targets.append(("disk", (self.lbl_disk_icon, self.lbl_disk)))
+            targets.append(("disk", self._disk_labels()))
         for kind, labels in targets:
             rects = [_win_rect(label.winfo_id()) for label in labels if label.winfo_ismapped()]
             rects = [rect for rect in rects if rect is not None]
@@ -1684,7 +1783,7 @@ class MonitorWindow:
             self._hide_hover()
             self._open_latency_history(self._ping_layout_family)
         elif getattr(self, 'disk_enabled', False) and self.lbl_disk_icon.winfo_ismapped() and self._inside(
-                self._union_rect((self.lbl_disk_icon, self.lbl_disk)), x, y):
+                self._union_rect(tuple(l for l in self._disk_labels() if l.winfo_ismapped())), x, y):
             self._hide_hover()
             self._open_disks()
 
@@ -1695,6 +1794,11 @@ class MonitorWindow:
 
     def _open_disks(self):
         ui = globals().get("DISK_UI")
+        if ui is not None:
+            ui.show()
+
+    def _open_ip_report(self):
+        ui = globals().get("IP_REPORT_UI")
         if ui is not None:
             ui.show()
 
@@ -1923,7 +2027,7 @@ class MonitorWindow:
             self.lbl_down.config(text=f"↓{fmt_speed(m['down_speed'])}")
             self.lbl_cpu.config(text=f"CPU {m['cpu_percent']:.0f}% ")
             self.lbl_gpu.config(text=f"GPU {gpu_u}% ")
-            self.lbl_mem.config(text=f"MEM {m['mem_percent']:.0f}%")
+            self.lbl_mem.config(text=f"{m['mem_percent']:.0f}%")
         else:
             self.lbl_up.config(text=f"↑ {fmt_speed(m['up_speed'])}")
             self.lbl_down.config(text=f"↓ {fmt_speed(m['down_speed'])}")
@@ -1943,6 +2047,8 @@ class MonitorWindow:
                                      (self.lbl_gpu, 'gpu', m['gpu_usage']),
                                      (self.lbl_mem, 'mem', m['mem_percent'])):
             label.config(fg=usage_color(value, limits[metric], self._fg, limits['colors']))
+        if getattr(self, 'lbl_mem_title', None) is not None:
+            self.lbl_mem_title.config(fg=usage_color(m['mem_percent'], limits['mem'], self._fg, limits['colors']))
 
         self._update_disk(limits)
         self._update_net_split(m)
@@ -1963,19 +2069,77 @@ class MonitorWindow:
         self.lbl_status.config(text="⚠" if (m["cpu_temp_error"] or m["gpu_error"]) else "")
 
     def _update_disk(self, prefs):
-        """Icon only at rest; with the busiest disk at or above Low: ' D: 87%' and the level colour."""
+        """Icon only at rest; Option B 2-line slots for every disk at or above Low."""
         if not getattr(self, 'disk_enabled', False):
             return
         monitor = globals().get("DISK_MONITOR")
-        alert = alert_disk(monitor.snapshot() if monitor is not None else None, prefs['disk'])
-        if alert is None:
-            self.lbl_disk.config(text="", fg=self._fg)
+        snap = monitor.snapshot() if monitor is not None else None
+        alerts_fn = globals().get("alert_disks")
+        if alerts_fn is None:
+            from disk_monitor import alert_disks as alerts_fn
+        alerts = alerts_fn(snap, prefs['disk'])[:6]
+        prev_count = getattr(self, '_disk_alert_count', 0)
+        new_count = len(alerts)
+
+        if self.mode == "floating":
+            if not alerts:
+                self.lbl_disk.config(text="", fg=self._fg)
+                self.lbl_disk_icon.config(fg=self._fg)
+            else:
+                top_color = usage_color(alerts[0][1], prefs['disk'], self._fg, prefs['colors'])
+                text = "  ".join(f"{letter}: {pct:.0f}%" for letter, pct in alerts)
+                self.lbl_disk.config(text=f" {text}", fg=top_color)
+                self.lbl_disk_icon.config(fg=top_color)
+            self._disk_alert_count = new_count
+            return
+
+        extras = getattr(self, '_disk_extra_slots', ())
+        extra_frames = getattr(self, '_disk_extra_frames', ())
+        if not alerts:
             self.lbl_disk_icon.config(fg=self._fg)
+            if getattr(self, 'lbl_disk_letter', None) is not None:
+                self.lbl_disk_letter.config(text="", fg=self._fg)
+            self.lbl_disk.config(text="", fg=self._fg)
+            for idx, (lbl_l, lbl_p) in enumerate(extras):
+                lbl_l.config(text="", fg=self._fg)
+                lbl_p.config(text="", fg=self._fg)
+                if idx < len(extra_frames) and extra_frames[idx].winfo_manager():
+                    extra_frames[idx].pack_forget()
         else:
-            letter, pct = alert
-            color = usage_color(pct, prefs['disk'], self._fg, prefs['colors'])
-            self.lbl_disk.config(text=f" {letter}: {pct:.0f}%", fg=color)
-            self.lbl_disk_icon.config(fg=color)
+            l0, pct0 = alerts[0]
+            c0 = usage_color(pct0, prefs['disk'], self._fg, prefs['colors'])
+            self.lbl_disk_icon.config(fg=c0)
+            if getattr(self, 'lbl_disk_letter', None) is not None:
+                self.lbl_disk_letter.config(text=f" {l0}:", fg=c0)
+            self.lbl_disk.config(text=f"{pct0:.0f}%", fg=c0)
+            for idx, (lbl_l, lbl_p) in enumerate(extras):
+                if idx + 1 < new_count:
+                    li, pcti = alerts[idx + 1]
+                    ci = usage_color(pcti, prefs['disk'], self._fg, prefs['colors'])
+                    lbl_l.config(text=f"{li}:", fg=ci)
+                    lbl_p.config(text=f"{pcti:.0f}%", fg=ci)
+                    if idx < len(extra_frames) and not extra_frames[idx].winfo_manager():
+                        extra_frames[idx].pack(side="left", fill="y", padx=(4, 0))
+                else:
+                    lbl_l.config(text="", fg=self._fg)
+                    lbl_p.config(text="", fg=self._fg)
+                    if idx < len(extra_frames) and extra_frames[idx].winfo_manager():
+                        extra_frames[idx].pack_forget()
+
+        if new_count != prev_count:
+            self._disk_alert_count = new_count
+            if self.mode == "taskbar":
+                width_changed = max(1, new_count) != max(1, prev_count)
+                if width_changed:
+                    self._calculate_embedded_columns()
+                    if self.embedder is not None:
+                        self.embedder.width = self.embed_width
+                        self.embedder._layout_key = None
+                self._layout_embedded(self.root.winfo_height())
+                if width_changed and self.embedder is not None:
+                    self.embedder.reposition()
+            elif self.mode == "docked":
+                self._dock_to_taskbar()
 
     def _maintain_position(self):
         if self.mode == "taskbar":
@@ -2043,10 +2207,42 @@ def main():
 
     details_scale = lambda: load_text_sizes(cfg)["details_scale"]
 
+    global IP_STORE, IP_ENRICHER, IP_MONITOR, IP_REPORT_UI
+    ip_store_cls = globals().get("IpHistoryStore")
+    ip_enricher_cls = globals().get("IpEnricher")
+    ip_monitor_cls = globals().get("IpConnectionsMonitor")
+    ip_ui_cls = globals().get("IpReportWindow")
+    if ip_store_cls is not None and ip_monitor_cls is not None:
+        IP_STORE = ip_store_cls(data_dir() / "ip-historico.db", log=_log_event)
+        IP_ENRICHER = ip_enricher_cls(IP_STORE, log=_log_event) if ip_enricher_cls is not None else None
+        if IP_ENRICHER is not None:
+            IP_ENRICHER.start()
+        IP_MONITOR = ip_monitor_cls(
+            IP_STORE,
+            on_new_ip=IP_ENRICHER.enqueue if IP_ENRICHER is not None else None,
+            log=_log_event,
+        )
+        IP_MONITOR.start()
+        IP_REPORT_UI = (
+            ip_ui_cls(
+                app_root, IP_MONITOR, enricher=IP_ENRICHER, scale_fn=details_scale,
+                config=cfg, config_path=CONFIG_PATH,
+            )
+            if ip_ui_cls is not None else None
+        )
+    else:
+        IP_STORE = IP_ENRICHER = IP_MONITOR = IP_REPORT_UI = None
+
     global TRAFFIC_HISTORY_UI, LATENCY_HISTORY_UI
-    TRAFFIC_HISTORY_UI = TrafficHistoryWindow(app_root, traffic_history, fmt_speed,
-                                              cfg["window"]["accent_up"], cfg["window"]["accent_down"],
-                                              scale_fn=details_scale)
+    open_ips_cb = IP_REPORT_UI.show if IP_REPORT_UI is not None else None
+    try:
+        TRAFFIC_HISTORY_UI = TrafficHistoryWindow(app_root, traffic_history, fmt_speed,
+                                                  cfg["window"]["accent_up"], cfg["window"]["accent_down"],
+                                                  scale_fn=details_scale, on_open_ips=open_ips_cb)
+    except TypeError:
+        TRAFFIC_HISTORY_UI = TrafficHistoryWindow(app_root, traffic_history, fmt_speed,
+                                                  cfg["window"]["accent_up"], cfg["window"]["accent_down"],
+                                                  scale_fn=details_scale)
     LATENCY_HISTORY_UI = LatencyHistoryWindow(app_root, traffic_history, fmt_speed,
                                               cfg["window"]["accent_up"], cfg["window"]["accent_down"],
                                               ping_targets=lambda: dict(ping.groups) if ping else {},
@@ -2181,6 +2377,15 @@ def main():
         TRAFFIC_HISTORY_UI.close()
         LATENCY_HISTORY_UI.close()
         DISK_UI.close()
+        if IP_REPORT_UI is not None:
+            IP_REPORT_UI.close()
+        if IP_MONITOR is not None:
+            IP_MONITOR.stop()
+            IP_MONITOR.join(timeout=2)
+        if IP_ENRICHER is not None:
+            IP_ENRICHER.stop()
+        if IP_STORE is not None:
+            IP_STORE.close()
         recorder.stop()
         recorder.join(timeout=2)  # Final write; never hold the exit on a blocked disk.
         collector.stop()
@@ -2195,8 +2400,13 @@ def main():
 if __name__ == "__main__":
     if is_self_check(sys.argv[1:]):
         sys.exit(run_self_check("widget", ("usage_limits_ui", "lhm_launcher", "tkinter.messagebox", "disk_ui",
-                                           "disk_etw", "compact_mode", "compact_mode_ui",
+                                           "disk_etw", "net_etw", "ip_history", "ip_enrichment", "ip_report_ui",
+                                           "country_flags", "firewall_manager",
+                                           "compact_mode", "compact_mode_ui",
                                            "ui_scale", "ui_scale_ui"), uia=True))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--firewall-apply":
+        from firewall_manager import run_firewall_cli_apply
+        sys.exit(run_firewall_cli_apply(sys.argv[2], sys.argv[3]))
     if "--disk-etw-helper" in sys.argv[1:]:
         from disk_etw import run_etw_helper_main
         sys.exit(run_etw_helper_main())

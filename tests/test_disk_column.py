@@ -125,9 +125,12 @@ class DiskColumnTests(DiskColumnBase):
         w._update_labels()
         self.master.update()
         self.assertEqual((w.embed_width, w._taskbar_widths(), w._taskbar_shrink()), rest)
-        self.assertEqual(w.lbl_disk['text'], ' D: 87%')
+        self.assertEqual(w.lbl_disk_letter['text'], ' D:')
+        self.assertEqual(w.lbl_disk['text'], '87%')
         self.assertEqual(w.lbl_disk_icon['fg'], '#ff9d5f')
+        self.assertEqual(w.lbl_disk_letter['fg'], '#ff9d5f')
         self.assertEqual(w.lbl_disk['fg'], '#ff9d5f')
+        self.assertLess(int(w.lbl_disk_letter.place_info()['y']), int(w.lbl_disk.place_info()['y']))
         x, width = w._cols['disk']
         self.assertLessEqual(int(w.lbl_disk.place_info()['x']) + int(w.lbl_disk.place_info()['width']), x + width)
 
@@ -168,9 +171,51 @@ class DiskColumnTests(DiskColumnBase):
         self.cursor = self.point_in(w.lbl_disk)
         kind, rect = w._hover_hit()
         self.assertEqual(kind, 'disk')
-        self.assertEqual(rect, self.rect_of(w.lbl_disk_icon, w.lbl_disk))
+        self.assertEqual(rect, self.rect_of(w.lbl_disk_icon, w.lbl_disk_letter, w.lbl_disk))
         self.cursor = self.point_in(w.lbl_mem)
         self.assertEqual(w._hover_hit()[0], 'mem')
+        self.cursor = self.point_in(w.lbl_mem_title)
+        self.assertEqual(w._hover_hit()[0], 'mem')
+
+    def test_mem_is_stacked_in_two_lines_saving_width(self):
+        w = self.window
+        self.assertEqual(w.lbl_mem_title['text'], 'MEM')
+        self.assertLess(int(w.lbl_mem_title.place_info()['y']), int(w.lbl_mem.place_info()['y']))
+        self.assertEqual(w._cols['mem'][1], max(w.font.measure('MEM'), w.font.measure('100%')))
+
+    def test_multiple_busy_disks_show_all_with_individual_colors_and_restore_width(self):
+        w = self.window
+        single_width = w.embed_width
+        self.disk_monitor.value = (
+            dm.Disk(0, 'SSD', 62.0, 0.0, 0.0, (dm.Volume('C', '', 100 * GB, 50 * GB, 50 * GB),)),
+            dm.Disk(1, 'HD', 95.0, 0.0, 0.0, (dm.Volume('D', '', 100 * GB, 50 * GB, 50 * GB),)),
+            dm.Disk(2, 'NVME', 78.0, 0.0, 0.0, (dm.Volume('G', '', 100 * GB, 50 * GB, 50 * GB),)),
+            dm.Disk(3, 'Idle', 10.0, 0.0, 0.0, (dm.Volume('J', '', 100 * GB, 50 * GB, 50 * GB),)),
+        )
+        w._update_labels()
+        self.master.update()
+        self.assertGreater(w.embed_width, single_width)
+        # Busiest first: D: 95% (High), G: 78% (Warning), C: 62% (Low)
+        self.assertEqual((w.lbl_disk_letter['text'], w.lbl_disk['text']), (' D:', '95%'))
+        self.assertEqual(w.lbl_disk['fg'], '#ff6b6b')
+        l1, p1 = w._disk_extra_slots[0]
+        l2, p2 = w._disk_extra_slots[1]
+        self.assertEqual((l1['text'], p1['text'], p1['fg']), ('G:', '78%', '#ff9d5f'))
+        self.assertEqual((l2['text'], p2['text'], p2['fg']), ('C:', '62%', '#5fb0ff'))
+        self.assertTrue(l1.winfo_ismapped() and p1.winfo_ismapped())
+        self.assertTrue(l2.winfo_ismapped() and p2.winfo_ismapped())
+        self.assertFalse(w._disk_extra_slots[2][0].winfo_ismapped())
+        # Clicking and hovering an extra disk slot also opens DiskWindow / hits 'disk'
+        self.cursor = self.point_in(l2, p2)
+        self.assertEqual(w._hover_hit()[0], 'disk')
+        w._on_net_click()
+        self.disk_ui.show.assert_called_once_with()
+        # Dropping back to 1 busy disk shrinks back to single_width
+        self.disk_monitor.value = snapshot(87.0)
+        w._update_labels()
+        self.master.update()
+        self.assertEqual(w.embed_width, single_width)
+        self.assertFalse(l1.winfo_ismapped())
 
     def test_menu_has_discos_entry(self):
         menu = self.window._menu

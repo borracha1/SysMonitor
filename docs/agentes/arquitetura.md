@@ -1,4 +1,4 @@
-Atualizado em 2026-11-16 (1.2.0 local: discos)
+Atualizado em 2026-12-10 (1.6.0 publicada: conexões/IPs, bandeiras, colunas e Firewall)
 
 # Arquitetura e dados
 ## Módulos
@@ -17,6 +17,13 @@ Atualizado em 2026-11-16 (1.2.0 local: discos)
 | `hover_tooltip.py` | Tooltip Tk do widget (Toplevel do root oculto) para os rótulos CPU/MEM, guiado pelo cursor do Windows |
 | `disk_monitor.py` | Puro: retrato por disco, alerta, formatação, visão da janela; Win32: contadores PDH, volumes, modelo/extents, fallback psutil, thread `DiskMonitor` |
 | `disk_ui.py` | Janela Tk `SysMonitor · Discos`; só desenha `disk_view()` |
+| `disk_etw.py` / `disk_etw_main.py` | Helper elevado sem console (`SysMonitor-DiskIO.exe`, `127.0.0.1:18573`): ETW de disco (`/disk-io`), rede (`/net-ip`) sob demanda e endpoint autenticado `POST /firewall` (+ modo CLI `--firewall-apply` para fallback UAC) |
+| `net_etw.py` | Parsing puro de eventos Kernel ETW `TcpIp`/`UdpIp` (IPv4/IPv6), normalização de IP e agregador cumulativo + janela de taxa |
+| `ip_history.py` | Histórico local SQLite WAL (`data_dir()/ip-historico.db`): buckets de 1 min, sessões contínuas, duração por período, cache `proc_paths` (nome → `.exe`), `IpConnectionsMonitor` (psutil TCP + ETW `/net-ip`) e exportação CSV/HTML (com bandeiras inline) |
+| `ip_enrichment.py` | Classificação local/LAN/CGNAT offline + fila priorizada com cache SQLite (rDNS/PTR, `ipwho.is` HTTPS, fallback `ipinfo.io` HTTPS e RDAP oficial `rdap.org`) |
+| `country_flags.py` | Renderizador puro Python (stdlib) de bandeiras de países e selos locais (`LAN`/`LO`/`NAT`) em PPM (`tk.PhotoImage`) e PNG base64 (HTML), sem dependências externas |
+| `firewall_manager.py` | Validação estrita, leitura independente de idioma via `HNetCfg.FwPolicy2` e criação/desabilitação/reabilitação/remoção de regras `SysMonitor Block *` no Firewall do Windows (via helper autenticado por token ou fallback UAC único) |
+| `ip_report_ui.py` | Janela Tk `SysMonitor · Conexões e IPs` (presets + período personalizado, bandeiras na coluna `#0`, filtro de colunas persistido em `[ip_report]`, ações e gerente de Firewall, painel de detalhes e exportação CSV/HTML) |
 | `metrics_collector.py` | `Metrics` e `Collector` usados pela edição de bandeja |
 | `sensors.py` | NVML por ctypes e temperatura da CPU por HTTP/JSON do LHM |
 | `create_shortcut.py` | Atalhos do usuário no Menu Iniciar e Startup para o widget |
@@ -50,6 +57,7 @@ Atualizado em 2026-11-16 (1.2.0 local: discos)
 - `TrafficRecorder` único lê `metrics.net_rates` sob lock a cada 1 s e consome `PingMonitor.take_loss_marks()` e `take_worst_rtts()` (pior RTT por família e posição do destino, `[ip1, ip2]`) (pior perda exata por família desde a leitura, zerada ao ler e ao trocar grupos). Independente de notificações.
 - `TrafficHistory` acumula médias de 5 s e pior marca; até 2.880 pontos sob lock. A thread própria carrega/limpa o CSV ao iniciar, acrescenta a cada 60 s, reescreve atomicamente a cada hora e finaliza/grava ao sair (join limitado a 2 s). Erro de disco fica no log uma vez e permite nova tentativa, sem atrasar Tk/coleta.
 - Arquivo `data_dir()/trafego-historico.csv`, sem IPs, sites ou programas. Geometria pura ordena pontos, preserva picos por pixel e interrompe buracos; Tk apenas desenha. Ver [spec](../superpowers/specs/2026-11-06-historico-trafego-design.md).
+- Relatório de IPs (`ip-historico.db`, SQLite WAL em `data_dir()`): `IpConnectionsMonitor` amostra a cada 2 s as conexões TCP `ESTABLISHED` (sem admin) e o endpoint local `/net-ip` do helper ETW (`127.0.0.1:18573`, TCP + UDP/QUIC IPv4/IPv6), gravando buckets de 1 min e sessões contínuas (retenção padrão 90 dias, `flush` a cada 10 s e no encerramento). `IpEnricher` enriquece IPs públicos em segundo plano via HTTPS (`ipwho.is`, fallback `ipinfo.io`, `rdap.org`) + rDNS com cache de 14 dias; IPs locais/LAN/loopback/CGNAT nunca saem do PC.
 - Top 3 de programas: `TopProcessesMonitor` (thread daemon, evento interno `_stop_evt`) amostra a cada 2 s só com algum dono ativo (tooltip aberto; a bandeja fica sempre ativa) e publica `snapshot()` sob lock curto; Tk/Win32 só leem. Sem gravação em disco.
 - Discos: `DiskMonitor` (thread daemon, evento `_stop_evt`) coleta a cada 1 s e publica o último retrato sob lock; Tk (coluna do widget, tooltip, `DiskWindow`) só chama `snapshot()`. Espaço dos volumes relido a cada 5 ciclos, modelo só quando muda o conjunto de instâncias. Falha de coleta: log uma vez e segue; sem gravação em disco. O top 3 por E/S usa o mesmo `TopProcessesMonitor` (lista `io`).
 - Configuração, `crash.log` e `sysmon.log` ficam junto aos scripts, não no diretório corrente.

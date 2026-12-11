@@ -266,7 +266,7 @@ class EtwTaskXmlTests(unittest.TestCase):
         check = subprocess.run([__import__('sys').executable, 'disk_etw_main.py', '--verificar'],
                                cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        self.assertIn('SysMonitor 1.5.1 (disk-io)', check.stdout)
+        self.assertIn('SysMonitor 1.6.0 (disk-io)', check.stdout)
 
 
 class DiskHeaderLettersAndFilterTests(unittest.TestCase):

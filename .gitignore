@@ -6,3 +6,7 @@ backup/
 build/
 dist/
 trafego-historico.csv*
+ip-historico.db*
+helper-fw.token*
+fw-req-*.json
+fw-res-*.json

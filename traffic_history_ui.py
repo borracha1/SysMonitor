@@ -121,7 +121,7 @@ class HistoryWindow:
     offset = 0
 
     def __init__(self, master, history, fmt_speed, accent_up, accent_down, work_area=None,
-                 ping_targets=None, scale_fn=None):
+                 ping_targets=None, scale_fn=None, on_open_ips=None):
         self.master = master
         self.history = history
         self.fmt_speed = fmt_speed
@@ -130,6 +130,7 @@ class HistoryWindow:
         self.work_area = work_area or pointer_work_area
         self.ping_targets = ping_targets or (lambda: {})  # family -> (ip1, ip2) now configured
         self.scale_fn = scale_fn or (lambda: 100)
+        self.on_open_ips = on_open_ips
         self.family = 'ipv4'
         self.period_s = 3600
         self.series_filter = None
@@ -283,6 +284,11 @@ class HistoryWindow:
             button = tk.Button(row, text=text, width=3, font=btn_font,
                                command=lambda value=factor: self._zoom(value))
             button.pack(side='left', padx=(12 if index == 0 else 2, 2))
+        if self.on_open_ips is not None:
+            ips_btn = tk.Button(row, text='Conexões e IPs…', font=btn_font,
+                                command=self.on_open_ips)
+            ips_btn.pack(side='right', padx=2)
+            self._buttons['_ips'] = ips_btn
 
     def _legend_groups(self):
         """[(frame key, title, [(series, sample text, sample colour, name text)])] of this kind."""

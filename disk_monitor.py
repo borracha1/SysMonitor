@@ -177,15 +177,22 @@ def build_snapshot(counters, volumes, models, temps=None):
     return tuple(disks)
 
 
+def alert_disks(snapshot, limits):
+    """Tuple of (letter, activity) for every disk at or above Low, busiest first (ties: lower index)."""
+    low = limits[0]
+    items = [
+        (disk.volumes[0].letter, disk.active, disk.index)
+        for disk in (snapshot or ())
+        if disk.active is not None and disk.active >= low and disk.volumes
+    ]
+    items.sort(key=lambda item: (-item[1], item[2]))
+    return tuple((letter, active) for letter, active, _idx in items)
+
+
 def alert_disk(snapshot, limits):
     """(letter, activity) of the busiest disk at or above Low, or None."""
-    best = None
-    for disk in snapshot or ():
-        if disk.active is None or disk.active < limits[0] or not disk.volumes:
-            continue
-        if best is None or disk.active > best.active:  # Strict: a tie keeps the lower index.
-            best = disk
-    return None if best is None else (best.volumes[0].letter, best.active)
+    alerts = alert_disks(snapshot, limits)
+    return alerts[0] if alerts else None
 
 
 def _number(value):

@@ -72,6 +72,17 @@ class AlertTests(unittest.TestCase):
     def test_exactly_low_alerts(self):
         self.assertEqual(dm.alert_disk((self.disk(0, 50.0),), (50, 75, 90)), ('C', 50.0))
 
+    def test_alert_disks_returns_all_busy_disks_sorted_by_activity_then_index(self):
+        snap = (
+            self.disk(0, 15.0, ('J',)),
+            self.disk(1, 80.0, ('D',)),
+            self.disk(2, 95.0, ('F',)),
+            self.disk(3, 80.0, ('G',)),
+            self.disk(4, None, ('C',)),
+        )
+        self.assertEqual(dm.alert_disks(snap, (50, 75, 90)), (('F', 95.0), ('D', 80.0), ('G', 80.0)))
+        self.assertEqual(dm.alert_disks((self.disk(0, 49.0, ('C',)),), (50, 75, 90)), ())
+
 
 class FormatTests(unittest.TestCase):
     def test_rate(self):

@@ -1,4 +1,4 @@
-Atualizado em 2026-12-06 (1.5.1 publicada)
+Atualizado em 2026-12-10 (1.6.0 publicada)
 
 # SysMonitor · entrada para agentes
 Monitor local de rede, CPU, GPU e memória para usuários de Windows com HVCI ativo.
@@ -31,6 +31,11 @@ Inclui a 1.0.3 (avisos por família), o histórico (5/15 min/1 h/4 h, zoom, sele
 | histórico, limitações, pendências ou versão | [estado.md](estado.md) |
 | discos: coluna do widget, janela Discos, E/S por processo | [interface.md](interface.md), [arquitetura.md](arquitetura.md), [sensores-coleta.md](sensores-coleta.md) e [telas.md](telas.md) |
 | tooltip do top 3 de CPU/MEM (widget e bandeja) | [interface.md](interface.md), [arquitetura.md](arquitetura.md) e [armadilhas.md](armadilhas.md) |
+| relatório de conexões/IPs, tráfego por IP (ETW), bandeiras, colunas e Firewall | [interface.md](interface.md) e [arquitetura.md](arquitetura.md) |
+
+## Versão 1.6.0 (publicada)
+- **MEM e Disco em 2 linhas + múltiplos discos em alerta (`disk_monitor.py`, `sys_monitor.py`):** layout vertical compacto na barra de tarefas (`MEM` em cima / `%` embaixo; `🖴 D:` em cima / `%` embaixo) e exibição simultânea de até 6 discos acima de `disk_low`, cada um com sua própria cor de nível.
+- **Relatório de Conexões e IPs (`net_etw.py`, `disk_etw.py`, `ip_history.py`, `ip_enrichment.py`, `country_flags.py`, `firewall_manager.py`, `ip_report_ui.py`, `traffic_history_ui.py`):** janela `SysMonitor · Conexões e IPs` com conexões ao vivo e histórico SQLite WAL (IPv4/IPv6, TCP + UDP/QUIC via ETW `/net-ip`), tráfego e duração por períodos predefinidos ou personalizados, enriquecimento rDNS + GeoIP HTTPS + RDAP oficial com cache (IPs locais nunca saem do PC), bandeirinhas coloridas de país em Python puro (tabela, detalhes e HTML), filtro de colunas persistido em `[ip_report]` (`Colunas ▾` e clique direito no cabeçalho), e bloqueio/desabilitação/remoção no Firewall do Windows por IP ou executável `.exe` (via `POST 127.0.0.1:18573/firewall` autenticado por token ou fallback UAC único, com diálogo `SysMonitor · Regras de Firewall`). Publicada em 2026-12-10: `main` = `versao-1.6`, tag `v1.6.0`, release oficial (Latest). 672 testes OK. `version.py` = 1.6.0.
 
 ## Versão 1.5.1 (publicada)
 - Margens dinâmicas no gráfico de Tráfego/Latência (sem corte em rótulos largos como `159.4 Mbps`), temperatura de SSD SATA (`/ssd/`) com tolerância a falhas transitórias do LHM, processos por disco em tempo real via ETW (`SysMonitor-DiskIO.exe` sem janela de console + tarefa elevada `SysMonitor DiskIO`, widget sem admin), letras no cabeçalho dos discos (`Disco 0 (J:) · SSD 1TB`) e barra de filtro/ordenação (`Disco`, `Letra`, `Nome`, `Espaço usado`, `% de uso`). Publicada em 2026-12-06: `main` = `versao-1.5.1`, tag `v1.5.1`, release oficial (Latest). 634 testes OK. `version.py` = 1.5.1.

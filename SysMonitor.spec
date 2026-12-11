@@ -7,13 +7,16 @@ from PyInstaller.utils.hooks import collect_submodules
 
 hidden = collect_submodules('comtypes.gen') + ['comtypes.client', 'usage_limits_ui',
                                                 'lhm_launcher', 'screen_side', 'tkinter.messagebox',
-                                                'tkinter.colorchooser', 'disk_monitor', 'disk_etw', 'disk_ui',
+                                                'tkinter.colorchooser', 'tkinter.filedialog', 'tkinter.ttk',
+                                                'disk_monitor', 'disk_etw', 'disk_ui',
+                                                'net_etw', 'ip_history', 'ip_enrichment', 'ip_report_ui',
+                                                'country_flags', 'firewall_manager',
                                                 'compact_mode', 'compact_mode_ui', 'ui_scale', 'ui_scale_ui']
 common = dict(pathex=[SPECPATH], hiddenimports=hidden, excludes=['tests', 'backup'])
 
 a_widget = Analysis(['sys_monitor.py'], **common)
 a_tray = Analysis(['tray_monitor.py'], **common)
-a_etw = Analysis(['disk_etw_main.py'], pathex=[SPECPATH], hiddenimports=['disk_etw', 'self_check', 'app_paths', 'version'],
+a_etw = Analysis(['disk_etw_main.py'], pathex=[SPECPATH], hiddenimports=['disk_etw', 'net_etw', 'firewall_manager', 'self_check', 'app_paths', 'version'],
                  excludes=['tests', 'backup', 'tkinter', 'psutil', 'comtypes'])
 
 exe_widget = EXE(PYZ(a_widget.pure), a_widget.scripts, [], exclude_binaries=True,

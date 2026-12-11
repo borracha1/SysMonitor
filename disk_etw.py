@@ -13,8 +13,10 @@ from collections import deque
 import ctypes
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import json
 import os
+import secrets
 import struct
 import subprocess
 import sys
@@ -589,22 +591,76 @@ class Win32DiskEtwCollector:
 
 # -- Localhost-only HTTP server with on-demand ETW activation -----------------
 class DiskEtwServer:
-    """Serves GET /disk-io on 127.0.0.1 only; starts ETW on demand and stops it when idle."""
+    """Serves GET /disk-io, GET /net-ip, and authenticated POST /firewall on 127.0.0.1 only;
+    starts each ETW session on demand and stops it independently when idle."""
 
     def __init__(self, collector=None, host='127.0.0.1', port=DEFAULT_PORT, idle_stop_s=12.0,
-                 clock=time.monotonic):
+                 clock=time.monotonic, net_collector=None, net_idle_stop_s=20.0,
+                 fw_executor=None, fw_token_path=None):
         self.collector = collector or Win32DiskEtwCollector()
+        if net_collector is None:
+            try:
+                from net_etw import Win32NetEtwCollector
+                shared_cache = getattr(self.collector, '_cache', None)
+                net_collector = Win32NetEtwCollector(process_cache=shared_cache)
+            except Exception:
+                net_collector = None
+        self.net_collector = net_collector
+        self.fw_executor = fw_executor
+        self.fw_token_path = fw_token_path
+        self._fw_token = ''
+        self._wrote_token_path = None
         self.host = host
         self.port = port
         self.idle_stop_s = float(idle_stop_s)
+        self.net_idle_stop_s = float(net_idle_stop_s)
         self.clock = clock
         self._lock = threading.Lock()
         self._active = False
         self._last_hit = 0.0
+        self._net_active = False
+        self._net_last_hit = 0.0
         self._stop_evt = threading.Event()
         self._httpd = None
         self._server_thread = None
         self._idle_thread = None
+
+    def _run_firewall_op(self, op, payload):
+        if self.fw_executor is not None:
+            return self.fw_executor(op, payload)
+        from firewall_manager import execute_firewall_op_elevated
+        return execute_firewall_op_elevated(op, payload)
+
+    def _init_fw_token(self):
+        self._fw_token = secrets.token_hex(32)
+        target = self.fw_token_path
+        if target is None and self.port == DEFAULT_PORT:
+            try:
+                from firewall_manager import firewall_token_path
+                target = firewall_token_path()
+            except Exception:
+                target = None
+        if target is not None:
+            try:
+                target_str = str(target)
+                parent = os.path.dirname(target_str)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                tmp = f'{target_str}.tmp'
+                with open(tmp, 'w', encoding='utf-8') as fh:
+                    fh.write(self._fw_token)
+                os.replace(tmp, target_str)
+                self._wrote_token_path = target_str
+            except OSError:
+                self._wrote_token_path = None
+
+    def _cleanup_fw_token(self):
+        if self._wrote_token_path:
+            try:
+                os.unlink(self._wrote_token_path)
+            except OSError:
+                pass
+            self._wrote_token_path = None
 
     def _touch_and_snapshot(self):
         with self._lock:
@@ -619,16 +675,46 @@ class DiskEtwServer:
         data = self.collector.snapshot()
         return {'ok': True, 'ts': time.time(), 'by_disk': data['by_disk'], 'top': data['top']}
 
+    def _touch_and_net_snapshot(self):
+        if self.net_collector is None:
+            return {'ok': False, 'error': 'Net ETW unavailable', 'boot_id': '', 'entries': []}
+        with self._lock:
+            self._net_last_hit = self.clock()
+            if not self._net_active:
+                ok = self.net_collector.start()
+                self._net_active = bool(ok) if ok is not None else True
+            active = self._net_active
+        if not active:
+            return {'ok': False, 'error': getattr(self.net_collector, 'last_error', 'Net ETW unavailable'),
+                    'boot_id': '', 'entries': []}
+        data = self.net_collector.snapshot()
+        return {
+            'ok': True,
+            'ts': time.time(),
+            'boot_id': data.get('boot_id', ''),
+            'entries': data.get('entries', []),
+        }
+
     def _idle_watchdog(self):
         while not self._stop_evt.wait(1.0):
-            should_stop = False
+            stop_disk = False
+            stop_net = False
+            now = self.clock()
             with self._lock:
-                if self._active and self.clock() - self._last_hit >= self.idle_stop_s:
+                if self._active and now - self._last_hit >= self.idle_stop_s:
                     self._active = False
-                    should_stop = True
-            if should_stop:
+                    stop_disk = True
+                if self._net_active and now - self._net_last_hit >= self.net_idle_stop_s:
+                    self._net_active = False
+                    stop_net = True
+            if stop_disk:
                 try:
                     self.collector.stop()
+                except Exception:
+                    pass
+            if stop_net and self.net_collector is not None:
+                try:
+                    self.net_collector.stop()
                 except Exception:
                     pass
 
@@ -636,23 +722,71 @@ class DiskEtwServer:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.path != '/disk-io':
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                body = json.dumps(owner._touch_and_snapshot()).encode('utf-8')
-                self.send_response(200)
+            def _send_json(self, status, payload):
+                body = json.dumps(payload).encode('utf-8')
+                self.send_response(status)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path == '/disk-io':
+                    payload = owner._touch_and_snapshot()
+                elif self.path == '/net-ip':
+                    payload = owner._touch_and_net_snapshot()
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self._send_json(200, payload)
+
+            def do_POST(self):
+                if self.path != '/firewall':
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                try:
+                    length = int(self.headers.get('Content-Length') or '0')
+                except ValueError:
+                    self._send_json(400, {'ok': False, 'error': 'Content-Length inválido.'})
+                    return
+                raw = b''
+                if 0 < length <= 8192:
+                    raw = self.rfile.read(length)
+                # Block browser CSRF and DNS rebinding attacks strictly.
+                if self.headers.get('Origin') is not None:
+                    self._send_json(403, {'ok': False, 'error': 'Origin não permitido.'})
+                    return
+                host_hdr = (self.headers.get('Host') or '').strip().lower()
+                allowed_hosts = {f'127.0.0.1:{owner.port}', f'localhost:{owner.port}'}
+                if host_hdr not in allowed_hosts:
+                    self._send_json(403, {'ok': False, 'error': 'Host inválido.'})
+                    return
+                req_tok = (self.headers.get('X-SysMonitor-Token') or '').strip()
+                if not owner._fw_token or not hmac.compare_digest(req_tok, owner._fw_token):
+                    self._send_json(401, {'ok': False, 'error': 'Token inválido.'})
+                    return
+                if length <= 0 or length > 8192:
+                    self._send_json(400, {'ok': False, 'error': 'Tamanho da requisição inválido.'})
+                    return
+                try:
+                    data = json.loads(raw.decode('utf-8'))
+                except Exception:
+                    self._send_json(400, {'ok': False, 'error': 'JSON inválido.'})
+                    return
+                if not isinstance(data, dict):
+                    self._send_json(400, {'ok': False, 'error': 'Payload inválido.'})
+                    return
+                res = owner._run_firewall_op(data.get('op'), data.get('payload'))
+                self._send_json(200, res)
 
             def log_message(self, format, *args):
                 return  # Silent daemon.
 
         self._httpd = ThreadingHTTPServer((self.host, self.port), Handler)
         self.port = self._httpd.server_address[1]
+        self._init_fw_token()
         self._stop_evt.clear()
         self._server_thread = threading.Thread(target=self._httpd.serve_forever, daemon=True,
                                                name='DiskEtwHttp')
@@ -663,6 +797,7 @@ class DiskEtwServer:
 
     def stop(self):
         self._stop_evt.set()
+        self._cleanup_fw_token()
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
@@ -672,16 +807,23 @@ class DiskEtwServer:
             self._httpd = None
         with self._lock:
             self._active = False
+            self._net_active = False
         try:
             self.collector.stop()
         except Exception:
             pass
+        if self.net_collector is not None:
+            try:
+                self.net_collector.stop()
+            except Exception:
+                pass
 
 
 # -- Unprivileged client (runs in main SysMonitor widget) ---------------------
 def fetch_disk_etw(url=DEFAULT_URL, timeout=0.5):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=timeout) as resp:
             data = json.load(resp)
         if isinstance(data, dict) and data.get('ok'):
             return data
