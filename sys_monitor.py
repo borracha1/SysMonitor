@@ -55,6 +55,7 @@ from disk_etw import DiskEtwClient
 from disk_ui import DiskWindow
 from ip_history import IpHistoryStore, IpConnectionsMonitor
 from ip_enrichment import IpEnricher
+from ip_reputation import IpReputationChecker
 from ip_report_ui import IpReportWindow
 from hover_tooltip import HoverTooltip
 from taskbar_space import TaskbarSpaceMonitor, choose_layout
@@ -412,9 +413,10 @@ LATENCY_HISTORY_UI = None
 TOP_PROCESSES = None  # One process-wide sampler of the top 3 programs; set by main().
 DISK_MONITOR = None  # One process-wide disk collector and its window; set by main().
 DISK_UI = None
-IP_STORE = None  # Process-wide SQLite IP history, monitor, enricher and report window; set by main().
+IP_STORE = None  # Process-wide SQLite IP history, monitor, enricher, reputation and report window; set by main().
 IP_MONITOR = None
 IP_ENRICHER = None
+IP_REPUTATION = None
 IP_REPORT_UI = None
 DISK_ICON_FALLBACK = ("Segoe UI Symbol", "\U0001F5B4")
 
@@ -2207,9 +2209,10 @@ def main():
 
     details_scale = lambda: load_text_sizes(cfg)["details_scale"]
 
-    global IP_STORE, IP_ENRICHER, IP_MONITOR, IP_REPORT_UI
+    global IP_STORE, IP_ENRICHER, IP_REPUTATION, IP_MONITOR, IP_REPORT_UI
     ip_store_cls = globals().get("IpHistoryStore")
     ip_enricher_cls = globals().get("IpEnricher")
+    ip_rep_cls = globals().get("IpReputationChecker")
     ip_monitor_cls = globals().get("IpConnectionsMonitor")
     ip_ui_cls = globals().get("IpReportWindow")
     if ip_store_cls is not None and ip_monitor_cls is not None:
@@ -2217,6 +2220,10 @@ def main():
         IP_ENRICHER = ip_enricher_cls(IP_STORE, log=_log_event) if ip_enricher_cls is not None else None
         if IP_ENRICHER is not None:
             IP_ENRICHER.start()
+        IP_REPUTATION = (
+            ip_rep_cls(cache_path=data_dir() / "ip-reputation-cache.json", log=_log_event)
+            if ip_rep_cls is not None else None
+        )
         IP_MONITOR = ip_monitor_cls(
             IP_STORE,
             on_new_ip=IP_ENRICHER.enqueue if IP_ENRICHER is not None else None,
@@ -2226,12 +2233,12 @@ def main():
         IP_REPORT_UI = (
             ip_ui_cls(
                 app_root, IP_MONITOR, enricher=IP_ENRICHER, scale_fn=details_scale,
-                config=cfg, config_path=CONFIG_PATH,
+                config=cfg, config_path=CONFIG_PATH, reputation=IP_REPUTATION,
             )
             if ip_ui_cls is not None else None
         )
     else:
-        IP_STORE = IP_ENRICHER = IP_MONITOR = IP_REPORT_UI = None
+        IP_STORE = IP_ENRICHER = IP_REPUTATION = IP_MONITOR = IP_REPORT_UI = None
 
     global TRAFFIC_HISTORY_UI, LATENCY_HISTORY_UI
     open_ips_cb = IP_REPORT_UI.show if IP_REPORT_UI is not None else None
@@ -2400,8 +2407,8 @@ def main():
 if __name__ == "__main__":
     if is_self_check(sys.argv[1:]):
         sys.exit(run_self_check("widget", ("usage_limits_ui", "lhm_launcher", "tkinter.messagebox", "disk_ui",
-                                           "disk_etw", "net_etw", "ip_history", "ip_enrichment", "ip_report_ui",
-                                           "country_flags", "firewall_manager",
+                                           "disk_etw", "net_etw", "ip_history", "ip_enrichment", "ip_reputation",
+                                           "ip_report_ui", "country_flags", "firewall_manager",
                                            "compact_mode", "compact_mode_ui",
                                            "ui_scale", "ui_scale_ui"), uia=True))
     if len(sys.argv) >= 4 and sys.argv[1] == "--firewall-apply":

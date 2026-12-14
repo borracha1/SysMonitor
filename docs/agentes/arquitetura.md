@@ -1,4 +1,4 @@
-Atualizado em 2026-12-10 (1.6.0 publicada: conexões/IPs, bandeiras, colunas e Firewall)
+Atualizado em 2026-12-13 (1.6.1 em teste: unidade B/s vs bps e redimensionamento de seções em Conexões e IPs)
 
 # Arquitetura e dados
 ## Módulos
@@ -23,7 +23,7 @@ Atualizado em 2026-12-10 (1.6.0 publicada: conexões/IPs, bandeiras, colunas e F
 | `ip_enrichment.py` | Classificação local/LAN/CGNAT offline + fila priorizada com cache SQLite (rDNS/PTR, `ipwho.is` HTTPS, fallback `ipinfo.io` HTTPS e RDAP oficial `rdap.org`) |
 | `country_flags.py` | Renderizador puro Python (stdlib) de bandeiras de países e selos locais (`LAN`/`LO`/`NAT`) em PPM (`tk.PhotoImage`) e PNG base64 (HTML), sem dependências externas |
 | `firewall_manager.py` | Validação estrita, leitura independente de idioma via `HNetCfg.FwPolicy2` e criação/desabilitação/reabilitação/remoção de regras `SysMonitor Block *` no Firewall do Windows (via helper autenticado por token ou fallback UAC único) |
-| `ip_report_ui.py` | Janela Tk `SysMonitor · Conexões e IPs` (presets + período personalizado, bandeiras na coluna `#0`, filtro de colunas persistido em `[ip_report]`, ações e gerente de Firewall, painel de detalhes e exportação CSV/HTML) |
+| `ip_report_ui.py` | Janela Tk `SysMonitor · Conexões e IPs` (presets + período personalizado, bandeiras na coluna `#0`, seletor `B/s`/`bps`, seções/colunas redimensionáveis e filtro de colunas persistidos em `[ip_report]`, ações e gerente de Firewall, painel de detalhes e exportação CSV/HTML) |
 | `metrics_collector.py` | `Metrics` e `Collector` usados pela edição de bandeja |
 | `sensors.py` | NVML por ctypes e temperatura da CPU por HTTP/JSON do LHM |
 | `create_shortcut.py` | Atalhos do usuário no Menu Iniciar e Startup para o widget |

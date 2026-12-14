@@ -9,7 +9,7 @@ hidden = collect_submodules('comtypes.gen') + ['comtypes.client', 'usage_limits_
                                                 'lhm_launcher', 'screen_side', 'tkinter.messagebox',
                                                 'tkinter.colorchooser', 'tkinter.filedialog', 'tkinter.ttk',
                                                 'disk_monitor', 'disk_etw', 'disk_ui',
-                                                'net_etw', 'ip_history', 'ip_enrichment', 'ip_report_ui',
+                                                'net_etw', 'ip_history', 'ip_enrichment', 'ip_reputation', 'ip_report_ui',
                                                 'country_flags', 'firewall_manager',
                                                 'compact_mode', 'compact_mode_ui', 'ui_scale', 'ui_scale_ui']
 common = dict(pathex=[SPECPATH], hiddenimports=hidden, excludes=['tests', 'backup'])

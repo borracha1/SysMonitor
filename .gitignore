@@ -7,6 +7,7 @@ build/
 dist/
 trafego-historico.csv*
 ip-historico.db*
+ip-reputation-cache.json*
 helper-fw.token*
 fw-req-*.json
 fw-res-*.json

@@ -194,17 +194,42 @@ def format_bytes(num_bytes):
     return f'{v / (1024 ** 4):.2f} TB'
 
 
-def format_rate_bps(bytes_per_sec):
+RATE_UNITS = ('B/s', 'bps')
+DEFAULT_RATE_UNIT = 'B/s'
+
+
+def normalize_rate_unit(unit):
+    """Normalize user/config speed unit token to either 'B/s' (bytes/s) or 'bps' (bits/s)."""
+    if isinstance(unit, str) and unit.strip().lower() in ('bps', 'bit/s', 'bits/s', 'bits', 'bit'):
+        return 'bps'
+    return DEFAULT_RATE_UNIT
+
+
+def format_rate_bps(bytes_per_sec, unit=DEFAULT_RATE_UNIT):
+    """Format a byte/s rate either in Bytes/s ('B/s', base 1024) or bits/s ('bps', decimal 1000)."""
     if bytes_per_sec is None:
         return '--'
     v = max(0.0, float(bytes_per_sec))
+    if normalize_rate_unit(unit) == 'bps':
+        bits = v * 8.0
+        if bits < 1:
+            return '0 bps'
+        rb = int(round(bits))
+        if rb < 1_000:
+            return f'{rb} bps'
+        if round(bits / 1_000, 1) < 1_000:
+            return f'{bits / 1_000:.1f} Kbps'
+        if round(bits / 1_000_000, 2) < 1_000:
+            return f'{bits / 1_000_000:.2f} Mbps'
+        return f'{bits / 1_000_000_000:.2f} Gbps'
     if v < 1:
         return '0 B/s'
-    if v < 1024:
-        return f'{int(round(v))} B/s'
-    if v < 1024 ** 2:
+    rv = int(round(v))
+    if rv < 1024:
+        return f'{rv} B/s'
+    if round(v / 1024, 1) < 1024:
         return f'{v / 1024:.1f} KB/s'
-    if v < 1024 ** 3:
+    if round(v / (1024 ** 2), 2) < 1024:
         return f'{v / (1024 ** 2):.2f} MB/s'
     return f'{v / (1024 ** 3):.2f} GB/s'
 
@@ -234,7 +259,7 @@ def format_timestamp(ts):
         return '--'
 
 
-def parse_period_input(text, ref_now=None):
+def parse_period_input(text, ref_now=None, end_of_day=False):
     """Parse user-entered date/time strings in pt-BR or ISO formats to local epoch seconds.
 
     Supported formats:
@@ -242,6 +267,8 @@ def parse_period_input(text, ref_now=None):
     - 'dd/mm HH:MM:SS', 'dd/mm HH:MM' (uses current year)
     - 'HH:MM:SS', 'HH:MM' (uses current date)
     - 'yyyy-mm-dd HH:MM:SS', 'yyyy-mm-dd HH:MM', 'yyyy-mm-dd'
+    When end_of_day=True and a date-only format is provided (no time component),
+    expands the timestamp to 23:59:59 of that local day.
     Returns float epoch or raises ValueError.
     """
     if not text or not isinstance(text, str):
@@ -250,23 +277,25 @@ def parse_period_input(text, ref_now=None):
     now_dt = datetime.fromtimestamp(time.time() if ref_now is None else ref_now)
 
     full_formats = (
-        '%d/%m/%Y %H:%M:%S',
-        '%d/%m/%Y %H:%M',
-        '%d/%m/%Y',
-        '%Y-%m-%d %H:%M:%S',
-        '%Y-%m-%d %H:%M',
-        '%Y-%m-%d',
+        ('%d/%m/%Y %H:%M:%S', False),
+        ('%d/%m/%Y %H:%M', False),
+        ('%d/%m/%Y', True),
+        ('%Y-%m-%d %H:%M:%S', False),
+        ('%Y-%m-%d %H:%M', False),
+        ('%Y-%m-%d', True),
     )
-    for fmt in full_formats:
+    for fmt, is_date_only in full_formats:
         try:
             dt = datetime.strptime(cleaned, fmt)
+            if is_date_only and end_of_day:
+                dt = dt.replace(hour=23, minute=59, second=59)
             return dt.timestamp()
         except ValueError:
             pass
 
-    for fmt in ('%d/%m %H:%M:%S', '%d/%m %H:%M'):
+    for fmt in ('%Y-%d/%m %H:%M:%S', '%Y-%d/%m %H:%M'):
         try:
-            dt = datetime.strptime(cleaned, fmt).replace(year=now_dt.year)
+            dt = datetime.strptime(f'{now_dt.year}-{cleaned}', fmt)
             return dt.timestamp()
         except ValueError:
             pass
@@ -280,6 +309,43 @@ def parse_period_input(text, ref_now=None):
             pass
 
     raise ValueError(f'Formato inválido: {text!r}. Use dd/mm/aaaa HH:MM (ex.: 09/12/2026 18:30)')
+
+
+def recompute_report_summary(rows):
+    """Compute summary KPI dict directly from a final list of report rows."""
+    active_count = 0
+    v4_count = 0
+    v6_count = 0
+    total_rx = 0
+    total_tx = 0
+    total_live_rx = 0.0
+    total_live_tx = 0.0
+    suspicious_count = 0
+    for r in (rows or ()):
+        if r.get('active'):
+            active_count += 1
+        if r.get('family') == 'ipv4':
+            v4_count += 1
+        else:
+            v6_count += 1
+        total_rx += int(r.get('rx_bytes') or 0)
+        total_tx += int(r.get('tx_bytes') or 0)
+        total_live_rx += float(r.get('live_rx_bps') or 0.0)
+        total_live_tx += float(r.get('live_tx_bps') or 0.0)
+        if r.get('rep_suspicious'):
+            suspicious_count += 1
+    return {
+        'total_ips': len(rows or ()),
+        'active_ips': active_count,
+        'ipv4_count': v4_count,
+        'ipv6_count': v6_count,
+        'rx_bytes': total_rx,
+        'tx_bytes': total_tx,
+        'total_bytes': total_rx + total_tx,
+        'live_rx_bps': total_live_rx,
+        'live_tx_bps': total_live_tx,
+        'suspicious_ips': suspicious_count,
+    }
 
 
 def format_origin_short(info):
@@ -1318,6 +1384,7 @@ CSV_HEADERS = (
     'ASN', 'Provedor_ISP', 'Organizacao', 'Dominio', 'Tipo_Conexao',
     'Bloco_CIDR', 'NetName', 'RIR', 'Abuse_Email',
     'RDAP_Pais', 'RDAP_Registrado', 'RDAP_Alterado', 'RDAP_Observacoes',
+    'Risco_Reputacao', 'Score_Risco', 'Motivos_Risco',
 )
 
 
@@ -1375,15 +1442,19 @@ def export_report_csv(path, report):
                 info.get('rdap_registered', ''),
                 info.get('rdap_changed', ''),
                 info.get('rdap_remarks', ''),
+                row.get('rep_label', '--'),
+                row.get('rep_score', 0),
+                ' | '.join(row.get('rep_reasons') or ()),
             ])
     return str(path)
 
 
-def export_report_html(path, report, period_label=''):
+def export_report_html(path, report, period_label='', rate_unit=DEFAULT_RATE_UNIT):
     """Export a self-contained dark-theme HTML report with full per-IP origin details."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     esc = html_lib.escape
+    unit = normalize_rate_unit(rate_unit)
     s = report.get('summary') or {}
     period_str = period_label or (
         f"{format_timestamp(report.get('start_ts'))} até {format_timestamp(report.get('end_ts'))}"
@@ -1433,6 +1504,11 @@ def export_report_html(path, report, period_label=''):
             ('Portas remotas', ', '.join(r.get('ports', ())) or '--'),
             ('1ª / Última conexão', f"{format_timestamp(r.get('first_seen'))} → {format_timestamp(r.get('last_seen'))}"),
         ]
+        if row_rep_reasons := (r.get('rep_reasons') or ()):
+            detail_pairs.append((
+                'Reputação / Risco',
+                f"{r.get('rep_label', '--')} ({r.get('rep_score', 0)}/100) · {' | '.join(row_rep_reasons)}",
+            ))
         if info.get('rdap_remarks'):
             detail_pairs.append(('Observações RDAP', info.get('rdap_remarks')))
         detail_html = ''.join(
@@ -1444,7 +1520,7 @@ def export_report_html(path, report, period_label=''):
           <td>{badge}</td>
           <td>{esc(r.get('origin', ''))}<details><summary>Detalhes completos</summary><div class="det">{detail_html}</div></details></td>
           <td>{esc(', '.join(r.get('procs', ())) or '--')}</td>
-          <td class="num">↓ {esc(format_rate_bps(r.get('live_rx_bps')))}<br>↑ {esc(format_rate_bps(r.get('live_tx_bps')))}</td>
+          <td class="num">↓ {esc(format_rate_bps(r.get('live_rx_bps'), unit=unit))}<br>↑ {esc(format_rate_bps(r.get('live_tx_bps'), unit=unit))}</td>
           <td class="num">↓ {esc(format_bytes(r.get('rx_bytes')))}<br>↑ {esc(format_bytes(r.get('tx_bytes')))}</td>
           <td class="num"><strong>{esc(format_bytes(r.get('total_bytes')))}</strong></td>
           <td class="num">{esc(format_duration(r.get('connected_s')))}<br><small>{r.get('session_count', 0)} sessão(ões)</small></td>
@@ -1494,7 +1570,7 @@ def export_report_html(path, report, period_label=''):
     <thead>
       <tr>
         <th>IP / Proto</th><th>Estado</th><th>Origem e Detalhes</th><th>Processos</th>
-        <th class="num">Taxa agora</th><th class="num">↓ / ↑ Período</th>
+        <th class="num">Taxa agora ({esc(unit)})</th><th class="num">↓ / ↑ Período</th>
         <th class="num">Total</th><th class="num">Tempo conectado</th>
       </tr>
     </thead>

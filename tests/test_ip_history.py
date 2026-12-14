@@ -15,7 +15,9 @@ from ip_history import (
     format_bytes,
     format_duration,
     format_origin_short,
+    format_rate_bps,
     merge_intervals,
+    normalize_rate_unit,
     parse_period_input,
 )
 
@@ -50,6 +52,19 @@ class PureIpHistoryHelpersTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_period_input('invalido', ref_now=ref)
 
+    def test_bug_2026_12_14_parse_period_input_date_only_end_of_day(self):
+        ref = datetime(2026, 12, 14, 9, 0, 0).timestamp()
+        start_ts = parse_period_input('13/12/2026', ref_now=ref)
+        end_ts = parse_period_input('13/12/2026', ref_now=ref, end_of_day=True)
+        self.assertEqual(datetime.fromtimestamp(start_ts), datetime(2026, 12, 13, 0, 0, 0))
+        self.assertEqual(datetime.fromtimestamp(end_ts), datetime(2026, 12, 13, 23, 59, 59))
+        # ISO date-only also expands to 23:59:59 when end_of_day=True
+        end_iso = parse_period_input('2026-12-13', ref_now=ref, end_of_day=True)
+        self.assertEqual(datetime.fromtimestamp(end_iso), datetime(2026, 12, 13, 23, 59, 59))
+        # Explicit time is preserved even with end_of_day=True
+        end_explicit = parse_period_input('13/12/2026 15:30', ref_now=ref, end_of_day=True)
+        self.assertEqual(datetime.fromtimestamp(end_explicit), datetime(2026, 12, 13, 15, 30, 0))
+
     def test_formatters(self):
         self.assertEqual(format_bytes(500), '500 B')
         self.assertEqual(format_bytes(2048), '2.0 KB')
@@ -60,6 +75,23 @@ class PureIpHistoryHelpersTests(unittest.TestCase):
         self.assertIn('Google LLC', format_origin_short({
             'scope': 'public', 'org': 'Google LLC', 'city': 'São Paulo', 'region': 'SP', 'country_code': 'BR',
         }))
+
+    def test_format_rate_bytes_vs_bits_per_second(self):
+        self.assertEqual(normalize_rate_unit(None), 'B/s')
+        self.assertEqual(normalize_rate_unit('B/s'), 'B/s')
+        self.assertEqual(normalize_rate_unit('bps'), 'bps')
+        self.assertEqual(normalize_rate_unit('BPS'), 'bps')
+
+        self.assertEqual(format_rate_bps(None, 'B/s'), '--')
+        self.assertEqual(format_rate_bps(None, 'bps'), '--')
+        self.assertEqual(format_rate_bps(0, 'B/s'), '0 B/s')
+        self.assertEqual(format_rate_bps(0, 'bps'), '0 bps')
+        self.assertEqual(format_rate_bps(100, 'B/s'), '100 B/s')
+        self.assertEqual(format_rate_bps(100, 'bps'), '800 bps')
+        self.assertEqual(format_rate_bps(2048, 'B/s'), '2.0 KB/s')
+        self.assertEqual(format_rate_bps(2048, 'bps'), '16.4 Kbps')
+        self.assertEqual(format_rate_bps(1_250_000, 'bps'), '10.00 Mbps')
+        self.assertEqual(format_rate_bps(250_000_000, 'bps'), '2.00 Gbps')
 
 
 class IpMonitorAndStoreTests(unittest.TestCase):
