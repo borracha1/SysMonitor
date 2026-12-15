@@ -1,4 +1,4 @@
-Atualizado em 2026-12-14 (1.6.1 em teste)
+Atualizado em 2026-12-14 (1.6.1 publicada)
 
 # SysMonitor · entrada para agentes
 Monitor local de rede, CPU, GPU e memória para usuários de Windows com HVCI ativo.
@@ -33,10 +33,10 @@ Inclui a 1.0.3 (avisos por família), o histórico (5/15 min/1 h/4 h, zoom, sele
 | tooltip do top 3 de CPU/MEM (widget e bandeja) | [interface.md](interface.md), [arquitetura.md](arquitetura.md) e [armadilhas.md](armadilhas.md) |
 | relatório de conexões/IPs, tráfego por IP (ETW), bandeiras, colunas e Firewall | [interface.md](interface.md) e [arquitetura.md](arquitetura.md) |
 
-## Versão 1.6.1 (em teste na branch `versao-1.6.1`)
+## Versão 1.6.1 (publicada)
 - **Unidade `B/s` ↔ `bps` e seções redimensionáveis em `Conexões e IPs` (`ip_history.py`, `ip_report_ui.py`):** botões `Taxa: [B/s] [bps]` na barra de controles alternando velocidades ao vivo entre Bytes/s e bits/s (resumo, tabela, detalhes e HTML), divisórias arrastáveis vertical (tabela × detalhes) e horizontais (3 seções do painel de detalhes com `wraplength` dinâmico), redimensionamento livre de todas as colunas da tabela (tudo persistido em `[ip_report]` com opção `Restaurar comprimento das seções` em `Colunas ▾`) e correção de ordem no botão `Limpar`.
 - **Correção do filtro `Estado: Todos`, bloqueados e período personalizado `Até` (`ip_history.py`, `ip_report_ui.py`):** `Agora` sincroniza explicitamente com `Ativas agora`, escolher `Todos`/`Só histórico`/`Bloqueados (Firewall)`/`Suspeitos / Reputação` saindo de `Agora` muda o período para `Tudo` (nunca mais esconde histórico/bloqueados), IPs bloqueados no Firewall entram na tabela mesmo com 0 bytes no período, resumo KPI é recalculado após os filtros de estado, e `Até: dd/mm/aaaa` sem hora expande para `23:59:59`.
-- **Reputação e lista de IPs suspeitos (`ip_reputation.py`, `ip_report_ui.py`, `ip_history.py`, `sys_monitor.py`):** cruzamento 100% local (sem enviar IPs do usuário a serviços externos) com 7 feeds públicos em cache JSON (`data_dir()/ip-reputation-cache.json`, TTL 6 h: Spamhaus DROP v4/v6/ASN-DROP, abuse.ch Feodo C2, Emerging Threats, CINS Army e Tor Exit) + heurísticas offline (portas de alto risco, executáveis em `Temp`/`Downloads`/`Users\Public` e upload anômalo sem identificação), coluna `Risco`, filtro `Suspeitos / Reputação`, botão `Suspeitos (N)`, diálogo dedicado `SysMonitor · IPs Suspeitos e Reputação` e links sob demanda (AbuseIPDB, VirusTotal, Shodan).
+- **Reputação e lista de IPs suspeitos (`ip_reputation.py`, `ip_report_ui.py`, `ip_history.py`, `sys_monitor.py`):** cruzamento 100% local (sem enviar IPs do usuário a serviços externos) com 7 feeds públicos em cache JSON (`data_dir()/ip-reputation-cache.json`, TTL 6 h: Spamhaus DROP v4/v6/ASN-DROP, abuse.ch Feodo C2, Emerging Threats, CINS Army e Tor Exit) + heurísticas offline (portas de alto risco, executáveis em `Temp`/`Downloads`/`Users\Public` e upload anômalo sem identificação), coluna `Risco`, filtro `Suspeitos / Reputação`, botão `Suspeitos (N)`, diálogo dedicado `SysMonitor · IPs Suspeitos e Reputação` e links sob demanda (AbuseIPDB, VirusTotal, Shodan). Publicada em 2026-12-14: `main` = `versao-1.6.1`, tag `v1.6.1`, release oficial (Latest). 683 testes OK. `version.py` = 1.6.1.
 
 ## Versão 1.6.0 (publicada)
 - **MEM e Disco em 2 linhas + múltiplos discos em alerta (`disk_monitor.py`, `sys_monitor.py`):** layout vertical compacto na barra de tarefas (`MEM` em cima / `%` embaixo; `🖴 D:` em cima / `%` embaixo) e exibição simultânea de até 6 discos acima de `disk_low`, cada um com sua própria cor de nível.
